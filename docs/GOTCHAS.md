@@ -8,6 +8,11 @@
 - **llama-server `--fit` defaults to on** and rewrites unset placement arguments; `start.ps1` passes `--fit off` so `--n-cpu-moe` is what decides the VRAM split.
 - **Thinking is on by default** for Qwen4 (`reasoning_effort=high`); for voice, the server starts with `--reasoning off`, otherwise first content waits behind the reasoning stream.
 - **VRAM is shared with STT/TTS** (ports 8081/8082 later): don't lower `-NCpuMoe` to fill the card.
+- **`--moe-cache-mib` slows decode on this box** (512 MiB: 62 -> 50 tok/s) despite Unsloth's 16 GB-card advice; keep it off unless re-measured.
+- **`--reasoning off` is only the default:** a request with `"chat_template_kwargs": {"enable_thinking": true}` turns thinking back on. On a short coding question it spent a 4000-token budget reasoning and returned no answer (80 s).
+- **PowerShell is token-dense:** ~3 bytes per token (two 10-13 KB scripts = 6.9k tokens). Size coding prompts with `POST /tokenize`, not file size.
+- **`powershell -File script.ps1 -List a,b` passes one string `"a,b"`**, not an array; scripts that take lists over SSH split on commas themselves (`llm-sweep.ps1 -Settings`).
+- **`--parallel 2` splits speed, not adds it:** two concurrent coding requests ran at ~34 tok/s each vs 55 alone (aggregate +24%), and prompt processing halves per request.
 - **Hugging Face downloads can stall** on one CDN connection (seen 2026-12-06: ~1.8 MB/s instead of ~45 MB/s). `install.ps1` passes `--speed-limit 1000000 --speed-time 60` so curl drops a slow connection and retries with resume (`-C -`); rerunning the script also resumes from the `.part` file.
 - **nvidia-smi shows `[N/A]` per-process VRAM on this WDDM card.** Use `(Get-Counter "\GPU Process Memory(*)\Dedicated Usage").CounterSamples` (instances are `pid_<pid>_...`). llama-server's "Shared Usage" (~13 GB) is pinned host memory for the RAM-side experts, not VRAM.
 - **The GPU is shared:** STT and TTS Python services from `C:\local-llm\stt\` and `C:\local-llm\tts\` already hold ~5 GB. Check the counter above before raising the LLM's VRAM.

@@ -13,7 +13,7 @@ local-llm: scripts and docs that set up and run the household LLM host (GPU box 
 - `scripts/livekit/` — `install.ps1`: pinned native livekit-server (SHA-256), key pair in `C:local-llmconfigsecretslivekit.env` (ACL-restricted), `livekit.yaml`, then the firewall rule and the `local-llm-livekit` service.
 - `scripts/health/` — `check.ps1`: /health + one real request per service, LiveKit `GET /`, voice `/health` (SKIP while undeployed), `-Local` adds service, GPU, power and process-path checks.
 - `scripts/voices/` — voice-reference tools: `prepare-clips.ps1` + `select_clips.py` (reference files + transcripts; devpc, writes to gitignored `.tmp/voices/`), `pick-ref.ps1` (measured reference-clip pick, devpc) + `score_refs.py` (XTTS speaker-encoder scoring, runs on the box).
-- `scripts/benchmark/` — `run.ps1` (combined voice + coding benchmark from devpc) + `llm.mjs` (one streamed coding request with server timings).
+- `scripts/benchmark/` — `run.ps1` (combined voice + coding benchmark from devpc) + `llm.mjs` (one streamed coding request with server timings); `llm-sweep.ps1` (on the box: LLM tuning sweep per n-cpu-moe/ctx/moe-cache/slots, stops and restarts `local-llm-llm`); `coding-probe.mjs` (from devpc: tool-call round trip, thinking off vs on).
 - `docs/` — living docs: ARCHITECTURE, DECISIONS, FEATURES, GOTCHAS, ROADMAP, BACKLOG (pointer to Docket).
 - `docs/plans/` — plans (Owner asks table first).
 - `docs/items/` — Docket work items (use `dk` only).

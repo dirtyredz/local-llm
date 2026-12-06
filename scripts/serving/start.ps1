@@ -4,9 +4,9 @@
 
 .DESCRIPTION
   Runs ON the box, from any directory. Working directory, TEMP/TMP and every cache path the server or
-  CUDA could use are pointed inside C:\local-llm before launch. Profile is voice-first: thinking off,
-  1 slot, model fully resident; NCpuMoe is chosen so the LLM uses ~8-9 GB of the 16 GB card, leaving
-  room for STT (8081) and TTS (8082) on the same GPU. Flags are checked against the pinned
+  CUDA could use are pointed inside C:\local-llm before launch. Profile (S1d, coding + voice): thinking
+  off, 1 slot, 32k context, model fully resident; NCpuMoe 31 keeps the LLM at ~8.9 GB of the 16 GB card,
+  leaving room for STT (8081) and TTS (8082) on the same GPU (sweep: scripts\benchmark\llm-sweep.ps1). Flags are checked against the pinned
   build's --help first; MTP speculative decoding is added only when the build lists draft-mtp.
   Foreground (default): the server runs in this console until stopped (Ctrl+C); the script ends with
   OK / FAILED and the server's exit code.
@@ -29,8 +29,8 @@
 [CmdletBinding()]
 param(
   [ValidateSet('UD-IQ4_NL', 'UD-IQ3_XXS')][string]$Quant = 'UD-IQ4_NL',
-  [int]$NCpuMoe = 30,
-  [int]$Context = 8192,
+  [int]$NCpuMoe = 31,
+  [int]$Context = 32768,
   [int]$MoeCacheMib = 0,
   [int]$Parallel = 1,
   [int]$Port = 8080,
