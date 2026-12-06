@@ -97,7 +97,7 @@ class Engine:
                     end = None
                 carry = buf[len(buf) // frame * frame:]
                 cap_keep = max(int(cap * rate) - emitted, 0) if cap is not None else None
-                if cap_keep is not None and (end if end is not None else len(audio)) > cap_keep:
+                if cap_keep is not None and (end if end is not None else len(audio)) >= cap_keep:
                     audio = audio[:cap_keep].copy()  # cut at the cap, fading out: no click
                     n = min(int(rate * FADE_S), len(audio))
                     if n:
