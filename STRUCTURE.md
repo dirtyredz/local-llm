@@ -4,9 +4,13 @@ local-llm: scripts and docs that set up and run the household LLM host (GPU box 
 
 ## Layout
 - `scripts/owner/` — owner-run step wrapper + templates (copied verbatim from the harness).
-- `scripts/<area>/<verb>.ps1` — checked-in box setup/ops scripts (`-DryRun`, end OK/FAILED).
+- `scripts/host/` — box preparation: `prepare.ps1` (folders, host snapshot, sleep/hibernate/Wi-Fi power checks).
+- `scripts/serving/` — llama-server: `install.ps1` (pinned llama.cpp + GGUF, SHA-256 verified), `start.ps1` (foreground or hidden launch).
+- `scripts/network/` — `configure.ps1` (LAN-scoped Windows Firewall allow rule).
 - `docs/plans/` — plans (Owner asks table first).
 - `docs/items/` — Docket work items (use `dk` only).
 - `.tmp/` — scratch and logs (gitignored).
 
-Last full review: none (no code yet).
+Box scripts run ON the box from `C:\local-llm\scripts\<area>\` (copied with scp; the box has no git), take a fixed `-Root C:\local-llm` instead of a repo root, support `-DryRun`, log to `C:\local-llm\logs\` and end with `OK` / `FAILED (exit N)`. Each carries the same ~20-line inline run block; there is no shared module.
+
+Last full review: none.
