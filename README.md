@@ -112,13 +112,28 @@ this project). CUDA sysmem fallback is left at the driver default; llama.cpp pla
 
 Winner = the existing temporary clip, so the installed reference is unchanged (a copy is kept as `ref-temp.wav/.txt`). Top-3 samples: `C:\local-llm\tts\samples\refpick\` and devpc `.tmp\tts-samples\refpick\` (README + results.json). The spread is small (0.68-0.72); the owner's A/B decides.
 
+### TTS first audio after idle (S2, 2026-12-06)
+
+Target (ElevenLabs parity): first audio < ~500 ms after any idle gap. `node scripts/tts/probe.mjs --runs 3 --gaps 20,60,300` from devpc (Wi-Fi box, STT + LLM services up, idle), 77-char sentence; per cell the 3 runs (ms). "Server" = the TTS log line `first chunk N ms after request (N ms waiting for the GPU lock)`, i.e. compute only; client minus server = network.
+
+| Config | Client gap 20 s | 60 s | 300 s | Client median / max | Server gap 20 s | 60 s | 300 s |
+|---|---|---|---|---|---|---|---|
+| Before: keep-warm every 15 s, first chunk only | 670, 324, 328 | 372, 479, 412 | 395, 382, 377 | 382 / 670 | 421, 297, 328 | 360, 469, 391 | 391, 344, 359 |
+| Keep-warm every 5 s, full synthesis | 601, 323, 319 | 340, 177, 172 | 182, 271, 319 | 319 / 601 | 313, 281, 297 | 313 (156 waiting), 156, 172 | 157, 250, 312 |
+| **Kept: keep-warm 5 s full + GPU clock floor 1500 MHz** | 570, 381, 418 | 180, 177, 180 | 216, 227, 231 | **227 / 570** | 219, 375, 391 | 171, 156, 156 | 203, 203, 203 |
+
+- Compute after idle is now 156-391 ms (warm ~170). Every client sample over 500 ms was Wi-Fi: 570 = 219 server + ~350 network, 601 = 313 + ~290, 670 = 421 + ~250. The 20 s gap is the slowest cell in every config (cause not found).
+- The idle cost is GPU clocks: the RTX 4080 drops to 210 MHz (P8) within ~1 s of idle, so even a 5 s keep-warm finds it cold. `nvidia-smi -lgc 1500,3165` keeps the floor at 1500 MHz (boost unchanged); idle draw ~25 W -> ~45-50 W.
+- A keep-warm can hold the GPU lock when a real request arrives (seen once: 156 ms waiting).
+- Persistence: keep-warm via `run.ps1` (`KeepWarmS = 5; KeepWarmFull`). The clock lock needs admin (LocalService gets "does not have permission") and resets on reboot, so `scripts\service\gpu-clock.ps1` (admin, `-DryRun`) applies it and registers the startup task `local-llm-gpu-clock` (SYSTEM, runs `nvidia-smi -lgc 1500,3165`). Undo: `gpu-clock.ps1 -Undo` (`nvidia-smi -rgc` + removes the task). No driver-global setting (power mode, NVIDIA "prefer maximum performance") was changed. Pre-S2 TTS scripts kept on the box as `scripts\tts\*.pre-s2`.
+
 ## Boot services (S3, 2026-12-06)
 
 - Three Windows services, all **Automatic (delayed start)**, running as **NT AUTHORITY\LocalService** (no password; verified to run CUDA inference on the RTX 4080): `local-llm-stt` (8081), `local-llm-tts` (8082), `local-llm-llm` (8080). Nobody needs to log in.
 - Wrapper: WinSW v2.12.0 (`WinSW-x64.exe`, SHA-256 `05b82d46...b3a0da`, kept in `C:\local-llm\downloads\winsw\`), copied per service to `C:\local-llm\bin\winsw\local-llm-<svc>.exe` with its generated `.xml`.
 - Each service runs `scripts\service\run.ps1 -Service <svc>`: trims old per-launch logs (newest 10 kept), waits for the previous service's `/health` (boot load order STT -> TTS -> LLM, so the models load one at a time), stops any stale instance, then runs the area's `start.ps1` in the foreground with the same flags as the old manual launch.
 - Recovery: restart 10 s after a failure, at most 3 times per hour (then it stays stopped until the next hour or a manual start). Tested: killing the STT interpreter brought it back healthy in 13 s.
-- TTS keep-warm: after 15 s without a request the TTS service synthesises "Okay." up to its first chunk (discarded), meant to hide the idle penalty (`server.py --keep-warm-s`, 0 = off). It does NOT fully do so yet: first audio after 40 s idle 340-576 ms (see GOTCHAS); warm requests median 180 ms.
+- TTS keep-warm: after 5 s without a request the TTS service synthesises "Okay." in full (discarded) (`server.py --keep-warm-s/--keep-warm-full`, 0 = off), plus the GPU clock floor from `gpu-clock.ps1`; results in "TTS first audio after idle" above.
 - Reboot test 2026-12-06 (nobody logged in, no auto-logon): boot 03:14:19 CT, services start 03:16:30 (delayed start ~2 min), STT healthy 03:16:37, TTS 03:17:03, LLM 03:17:17, i.e. all three answer ~3 min after power-on.
 - Logs: wrapper stdout/stderr `C:\local-llm\logs\service\local-llm-<svc>.{out,err,wrapper}.log` (rolled at 10 MB, 5 kept); per-launch logs as before (`logs\llama-server-*.log`, `logs\serving-start-*.log`, `stt\logs\`, `tts\logs\`, newest 10 kept).
 - Commands (on the box, from any directory; each takes `-DryRun` and ends `OK` / `FAILED (exit N)`). Copy scripts first: `scp -r scripts/service scripts/health user@192.0.2.10:C:/local-llm/scripts/`.

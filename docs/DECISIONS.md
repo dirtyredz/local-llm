@@ -14,7 +14,8 @@
 ## 2026-12-06 — S2: Skippy voice reference, LLM bind
 
 - **Voice reference:** kept the S1c 12.2 s file after measuring 9 candidates (README "Skippy reference pick"): highest clone similarity (0.715 vs 0.676-0.700), 0-0.8% STT WER, ~180 ms first audio. Pick by measurement, owner A/B later on the top-3 samples.
-- **LLM bind `0.0.0.0`** (run.ps1 and the manual rollback in uninstall.ps1), so tailnet clients reach 8080. Exposure stays firewall-scoped: `local-llm TCP 8080` (LAN, local 192.0.2.10) + `local-llm tailnet` (100.64.0.0/10), plus Tailscale's own `Tailscale-In` (tailnet IPs only, see GOTCHAS). Code committed; NOT yet deployed to the box (see S2 report).
+- **LLM bind `0.0.0.0`** (run.ps1 and the manual rollback in uninstall.ps1), so tailnet clients reach 8080. Exposure stays firewall-scoped: `local-llm TCP 8080` (LAN, local 192.0.2.10) + `local-llm tailnet` (100.64.0.0/10), plus Tailscale's own `Tailscale-In` (tailnet IPs only, see GOTCHAS). Deployed 2026-12-06: listens on 0.0.0.0:8080, streamed completions answered from devpc on 192.0.2.10 and 192.0.2.30; firewall rules unchanged.
+- **TTS idle penalty: keep-warm every 5 s with full synthesis + GPU graphics clock floor 1500 MHz** (`gpu-clock.ps1`, SYSTEM startup task). Measured (README "TTS first audio after idle"): client median 382 -> 227 ms, server 297-469 -> 156-391 ms. Costs ~20-25 W idle and a rare ~150 ms wait when a request lands on a keep-warm. Chosen over driver-global power settings (left untouched) because it is scoped to one command and undone by `gpu-clock.ps1 -Undo`. A box-local Windows startup task (not a Command Deck schedule): it is a boot-time device setting like the WinSW services, not a recurring job.
 
 ## 2026-12-06 — S3: boot services with WinSW as LocalService
 
