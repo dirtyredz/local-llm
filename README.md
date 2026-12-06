@@ -32,7 +32,7 @@ scp -r scripts/host scripts/serving scripts/network scripts/voice scripts/servic
 ```
 
 
-**Regroup deploy (S4, `scripts/{stt,tts,voices,livekit}` moved to `scripts/voice/`).** The box still has the old `C:\local-llm\scripts\{stt,tts,voices,livekit}` (left untouched = rollback). Order: (1) `scp -r scripts/voice scripts/service scripts/benchmark ...:C:/local-llm/scripts/` (new tree beside the old one); (2) on the box `scripts\service\install.ps1 -DryRun`, then without it (re-registers stt/tts/llm/livekit; `run.ps1` now points at `scripts\voice\{stt,tts}\start.ps1`); (3) check `scripts\health\check.ps1`; (4) once happy, delete the old `scripts\{stt,tts,voices,livekit}` dirs on the box. Rollback: re-run the old `service\install.ps1` from the previous commit.
+**Regroup deploy (S4, `scripts/{stt,tts,voices,livekit}` moved to `scripts/voice/`).** The box still has the old `C:\local-llm\scripts\{stt,tts,voices,livekit}` (left untouched = rollback). Order: (1) `scp -r scripts/voice scripts/service scripts/benchmark ...:C:/local-llm/scripts/` (new tree beside the old one); (2) on the box `scripts\service\install.ps1 -DryRun` (a real re-register is NOT needed: the WinSW XMLs only name `scripts\service\run.ps1`, which now points at `scripts\voice\{stt,tts}\start.ps1`; services pick it up at their next restart/boot. Done 2026-12-06: copied, dry-run OK, no restart); (3) check `scripts\health\check.ps1`; (4) once happy, delete the old `scripts\{stt,tts,voices,livekit}` dirs on the box. Rollback: re-run the old `service\install.ps1` from the previous commit.
 On the box (`ssh ...` then), each script takes `-DryRun` and ends `OK` / `FAILED (exit N)`; logs in `C:\local-llm\logs\`:
 
 ```
