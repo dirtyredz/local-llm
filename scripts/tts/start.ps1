@@ -75,7 +75,7 @@ function Start-Hidden {
 
 function Invoke-Main {
   if ($Stop) {
-    $procs = Get-ServerProcess
+    $procs = @(Get-ServerProcess)
     Write-Log "Stop TTS: $($procs.Count) server process(es) $(if ($DryRun) { '(dry run)' })"
     foreach ($p in $procs) { if ($DryRun) { Write-Log "DRY RUN: would stop pid $($p.ProcessId)" } else { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; Write-Log "stopped pid $($p.ProcessId)" } }
     return

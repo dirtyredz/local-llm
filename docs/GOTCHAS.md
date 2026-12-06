@@ -26,3 +26,11 @@
 - **F5-TTS first chunk = the whole first text batch** (upstream splits a short first batch, then synthesises it fully): ~1 s at NFE 32. Fewer ODE steps would cut it (untested).
 - **`start.ps1 -Background` logs twice**: the launcher writes `tts-start-<t>.log`, the hidden server writes the next-second `tts-start-<t+1>.log`; read the later-named one for server errors.
 - **Per-process VRAM shows `[N/A]` on WDDM**: measure the engine by total `memory.used` before/after load and after a synthesis (PyTorch keeps its cache).
+
+## Boot services (S3)
+- **LocalService reaches the GPU** (session-0 service, WDDM): torch saw the RTX 4080 under both LocalService and LocalSystem, so no user account or password is needed. LocalService can write under `C:\local-llm\` because the root inherits `Authenticated Users: Modify` from `C:\`.
+- **`sc.exe config ... password= ""` from PowerShell drops the empty argument** and sc prints its usage; for built-in accounts pass only `obj= "NT AUTHORITY\LocalService"`.
+- **SCM failure actions repeat the LAST action forever**, so the WinSW list ends with `<onfailure action="none"/>` to bound restarts (3 per hour, `resetfailure`).
+- **`start.ps1 -Stop` with nothing running threw** (`$procs = Get-ServerProcess` is `$null` under StrictMode, `.Count` fails); fixed with `@(...)`. run.ps1 calls `-Stop` before every launch to clear orphans.
+- **Killing only the venv launcher `python.exe` would orphan the real interpreter** (venv `python.exe` spawns the base CPython as a child) and keep the port; run.ps1's stale-instance stop covers that on the restart.
+- **WinSW's `.out.log` shows 0 bytes in `dir` while it is being written**; read it with `Get-Content -Tail`.

@@ -9,6 +9,8 @@ Routes:  POST /v1/audio/speech   {"model": any, "input": text, "voice": clone id
                                   engine's native rate (both engines: 24000), declared in the
                                   X-Sample-Rate header. A client disconnect stops synthesis.
          GET  /health            200 {engine, voices, sample_rate} when loaded and warm, 503 before
+Keep-warm: after --keep-warm-s seconds without a request, one short phrase is synthesised (first
+chunk only, discarded) so the next real request does not pay the idle penalty.
 Voices:  <voices-dir>/<id>/ref.wav (mono reference clip) + ref.txt (its transcript; F5 needs it).
 """
 import argparse
@@ -54,6 +56,7 @@ class Service:
         self.voices = {}
         self.ready = False
         self.gpu = threading.Lock()  # one synthesis at a time on the single resident model
+        self.last_use = time.monotonic()
 
     def load(self):
         t0 = time.perf_counter()
@@ -66,9 +69,26 @@ class Service:
         self.ready = True
         log.info("ready: %s in %.1f s, voices %s", self.engine_name, time.perf_counter() - t0, list(self.voices))
 
+    def keep_warm(self, every):
+        """Background thread: when idle for `every` s, run one short synthesis up to its first chunk."""
+        voice = next(iter(self.voices.values()))
+        while True:
+            time.sleep(1.0)
+            if time.monotonic() - self.last_use < every or not self.gpu.acquire(blocking=False):
+                continue
+            try:
+                for _ in self.engine.stream("Okay.", voice):
+                    break
+            except Exception as exc:
+                log.warning("keep-warm synthesis failed: %s", exc)
+            finally:
+                self.last_use = time.monotonic()
+                self.gpu.release()
+
     def produce(self, text, voice, queue, loop, cancel):
         """Worker thread: run the engine's streaming generator, hand PCM bytes to the event loop."""
         sent = 0
+        self.last_use = time.monotonic()
         try:
             with self.gpu:
                 for chunk in self.engine.stream(text, voice):
@@ -81,6 +101,7 @@ class Service:
         except Exception as exc:  # reported to the client as a truncated stream, logged here
             log.exception("synthesis failed: %s", exc)
         finally:
+            self.last_use = time.monotonic()
             loop.call_soon_threadsafe(queue.put_nowait, None)
 
 
@@ -135,6 +156,7 @@ def main():
     p.add_argument("--voices-dir")
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8082)
+    p.add_argument("--keep-warm-s", type=float, default=15.0, help="idle seconds between keep-warm syntheses (0 = off)")
     a = p.parse_args()
     if a.check:
         return check()
@@ -150,6 +172,8 @@ def main():
         except BaseException:
             log.exception("load failed")
             os._exit(2)
+        if a.keep_warm_s > 0:
+            threading.Thread(target=service.keep_warm, args=(a.keep_warm_s,), daemon=True, name="keep-warm").start()
 
     threading.Thread(target=load_or_exit, daemon=True, name="load").start()
     uvicorn.run(build_app(service), host=a.host, port=a.port, log_level="info")

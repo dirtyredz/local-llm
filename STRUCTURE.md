@@ -9,6 +9,8 @@ local-llm: scripts and docs that set up and run the household LLM host (GPU box 
 - `scripts/stt/` — speech-to-text service: install/start scripts, `server.py` (WhisperLive bridge), `probe.mjs` (LAN probe client), `requirements.txt`.
 - `scripts/tts/` — text-to-speech service: install/start scripts, `server.py` (one-engine streaming server, port 8082), `engines/` (XTTS-v2, F5-TTS wrappers), `requirements-<engine>.txt`, `probe.mjs` (LAN latency/STT round-trip probe).
 - `scripts/network/` — `configure.ps1` (LAN-scoped Windows Firewall allow rules: `configure.ps1` for the LLM port 8080, `stt-rule.ps1` for STT port 8081, `tts-rule.ps1` for TTS port 8082; `tailscale.ps1` installs Tailscale and adds the tailnet rule)
+- `scripts/service/` — boot services (WinSW): `install.ps1` (pinned WinSW, registers `local-llm-{stt,tts,llm}`), `uninstall.ps1` (rollback), `run.ps1` (service entry: load order, stale-instance stop, log trim, then the area's `start.ps1` in the foreground).
+- `scripts/health/` — `check.ps1`: /health + one real request per service, `-Local` adds service, GPU, power and process-path checks.
 - `docs/plans/` — plans (Owner asks table first).
 - `docs/items/` — Docket work items (use `dk` only).
 - `.tmp/` — scratch and logs (gitignored).
