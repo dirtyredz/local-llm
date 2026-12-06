@@ -11,13 +11,9 @@ local-llm: scripts and docs that set up and run the household LLM host (GPU box 
 - `scripts/network/` — `configure.ps1` (LAN-scoped Windows Firewall allow rules: `configure.ps1` for the LLM port 8080, `stt-rule.ps1` for STT port 8081, `tts-rule.ps1` for TTS port 8082; `tailscale.ps1` installs Tailscale and adds the tailnet rule)
 - `scripts/service/` — boot services (WinSW): `install.ps1` (pinned WinSW, registers `local-llm-{stt,tts,llm}`), `uninstall.ps1` (rollback), `run.ps1` (service entry: load order, stale-instance stop, log trim, then the area's `start.ps1` in the foreground).
 - `scripts/health/` — `check.ps1`: /health + one real request per service, `-Local` adds service, GPU, power and process-path checks.
-<<<<<<< HEAD
-- `scripts/voices/` — voice-reference tools: `prepare-clips.ps1` + `select_clips.py` (reference files + transcripts), `pick-ref.ps1` (measured reference-clip pick, devpc) + `score_refs.py` (XTTS speaker-encoder scoring, runs on the box).
+- `scripts/voices/` — voice-reference tools: `prepare-clips.ps1` + `select_clips.py` (reference files + transcripts; devpc, writes to gitignored `.tmp/voices/`), `pick-ref.ps1` (measured reference-clip pick, devpc) + `score_refs.py` (XTTS speaker-encoder scoring, runs on the box).
 - `scripts/benchmark/` — `run.ps1` (combined voice + coding benchmark from devpc) + `llm.mjs` (one streamed coding request with server timings).
-=======
-- `scripts/voices/` — skippy voice-reference prep (`prepare-clips.ps1`, `select_clips.py`); runs on devpc (dev machine), writes to gitignored `.tmp/voices/`.
 - `docs/` — living docs: ARCHITECTURE, DECISIONS, FEATURES, GOTCHAS, ROADMAP, BACKLOG (pointer to Docket).
->>>>>>> main
 - `docs/plans/` — plans (Owner asks table first).
 - `docs/items/` — Docket work items (use `dk` only).
 - `.tmp/` — scratch and logs (gitignored).
