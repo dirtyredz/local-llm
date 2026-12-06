@@ -10,3 +10,12 @@
 - **Not done on purpose:** no "Nvidia FP16 unlock", no driver install or driver-setting change (CUDA sysmem fallback left at default), no boot service yet (S3).
 - **Untried speed lever for S2:** `--moe-cache-mib` (GPU cache for RAM-resident experts; Unsloth reports ~2x decode on 16 GB cards). It spends VRAM, so it competes with the STT/TTS budget.
 - **Measured 2026-12-06 (N=30, UD-IQ4_NL, ctx 8192, MTP on), from devpc over Wi-Fi:** warm first content 115-119 ms on a short voice prompt (cold first request 776 ms); decode 42-55 tok/s (MTP accepted ~50-65% of drafted tokens); prompt 52-59 tok/s on ~20-token prompts. llama-server dedicated VRAM 8.6 GB (Windows perf counter; nvidia-smi shows N/A per process under WDDM), card total 13.9/16.4 GB with STT (1.95 GB) and TTS (2.95 GB) also resident; process RAM ~34 GB (RAM-side experts + engram table). Load to ready: ~10 s.
+
+## 2026-12-06 — S3: boot services with WinSW as LocalService
+
+- **Wrapper:** WinSW v2.12.0 (stable, self-contained x64 exe, SHA-256 pinned in `scripts/service/install.ps1`), one copy per service. Chosen over a Task Scheduler "At startup" task for SCM restart-on-failure and size-rolled logs.
+- **Identity:** `NT AUTHORITY\LocalService`. Torch and llama.cpp reach the RTX 4080 under it (session 0, WDDM), so no user account or stored password is needed. LocalSystem works too (`-Identity LocalSystem`) but has more rights than the servers need.
+- **Load order at boot:** all three are delayed-auto; `run.ps1` makes TTS wait for STT `/health` and the LLM wait for TTS `/health` (600 s cap, then start anyway), so model loads don't overlap on the shared 16 GB.
+- **Restarts:** 3 per hour (10 s delay), then stop: a broken install should not loop forever.
+- **Same flags as the manual launch:** the services call the existing `start.ps1` files; the LLM stays bound to `127.0.0.1,192.0.2.10` (so the tailnet rule reaches 8081/8082, not 8080).
+- **TTS keep-warm in `server.py`** (not a sidecar): it already owns the GPU lock, so the warm-up is skipped while a request synthesises; a request arriving mid-warm-up waits for one first chunk (~0.2 s, ~1% of the time).

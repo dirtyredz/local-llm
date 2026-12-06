@@ -22,7 +22,15 @@
 ## TTS (8082)
 - **coqui-tts 0.28.0 needs `transformers==5.20.2`**: with 5.26 XTTS streaming crashes (`past_key_values` is None in `gpt_inference.py`). It also imports `six` without declaring it. Both pinned in `requirements-xtts.txt`.
 - **`uv --torch-backend cu126` resolves every torch-family package from the PyTorch index**, which has no Windows `torchcodec` 0.7 wheel; `requirements-f5.txt` takes the PyPI wheel by URL + hash.
-- **First request after ~20 s idle is slower** (XTTS first chunk 243-557 ms vs ~180 ms back-to-back); cause not isolated (GPU clock ramp or Wi-Fi). A keep-warm ping would hide it if the voice path needs it.
+- **First request after ~20 s idle is slower** (XTTS first chunk 243-557 ms vs ~180 ms back-to-back); cause not isolated. **Not Wi-Fi:** `/health` after 40 s idle answers in 55-92 ms. **The 15 s keep-warm (S3) does not remove it:** with keep-warm verifiably firing (GPU bursts every ~15 s), first chunk after 40 s idle was 340 / 457 / 465 / 576 ms vs ~180 ms back-to-back. Likely GPU/CPU clocks dropping within seconds of each burst; next things to try: a shorter keep-warm interval, a full (not first-chunk) warm synthesis, or locking GPU clocks (`nvidia-smi -lgc`, driver setting).
 - **F5-TTS first chunk = the whole first text batch** (upstream splits a short first batch, then synthesises it fully): ~1 s at NFE 32. Fewer ODE steps would cut it (untested).
 - **`start.ps1 -Background` logs twice**: the launcher writes `tts-start-<t>.log`, the hidden server writes the next-second `tts-start-<t+1>.log`; read the later-named one for server errors.
 - **Per-process VRAM shows `[N/A]` on WDDM**: measure the engine by total `memory.used` before/after load and after a synthesis (PyTorch keeps its cache).
+
+## Boot services (S3)
+- **LocalService reaches the GPU** (session-0 service, WDDM): torch saw the RTX 4080 under both LocalService and LocalSystem, so no user account or password is needed. LocalService can write under `C:\local-llm\` because the root inherits `Authenticated Users: Modify` from `C:\`.
+- **`sc.exe config ... password= ""` from PowerShell drops the empty argument** and sc prints its usage; for built-in accounts pass only `obj= "NT AUTHORITY\LocalService"`.
+- **SCM failure actions repeat the LAST action forever**, so the WinSW list ends with `<onfailure action="none"/>` to bound restarts (3 per hour, `resetfailure`).
+- **`start.ps1 -Stop` with nothing running threw** (`$procs = Get-ServerProcess` is `$null` under StrictMode, `.Count` fails); fixed with `@(...)`. run.ps1 calls `-Stop` before every launch to clear orphans.
+- **Killing only the venv launcher `python.exe` would orphan the real interpreter** (venv `python.exe` spawns the base CPython as a child) and keep the port; run.ps1's stale-instance stop covers that on the restart.
+- **WinSW's `.out.log` shows 0 bytes in `dir` while it is being written**; read it with `Get-Content -Tail`.
