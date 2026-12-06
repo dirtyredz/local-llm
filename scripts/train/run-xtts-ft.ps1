@@ -161,8 +161,8 @@ function Restore-Services([string[]]$Names) {
   }
 }
 
-function Get-BestCheckpoint {
-  $all = @(Get-ChildItem -LiteralPath $RunDir -Recurse -File -Filter '*.pth' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(best_model|checkpoint_)' })
+function Get-BestCheckpoint([string]$Dir = $RunDir) {
+  $all = @(Get-ChildItem -LiteralPath $Dir -Recurse -File -Filter '*.pth' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(best_model|checkpoint_)' })
   $plain = @($all | Where-Object Name -eq 'best_model.pth')
   if ($plain) { return $plain[0] }
   $best = @($all | Where-Object Name -like 'best_model*' | Sort-Object LastWriteTime -Descending)
@@ -174,20 +174,37 @@ function Get-TreeBytes([string]$Path) {
   [long](@(Get-ChildItem -LiteralPath $Path -Recurse -File -ErrorAction SilentlyContinue) | Measure-Object Length -Sum).Sum
 }
 
+function Remove-Counted([string]$Path, [string]$What) {
+  $b = Get-TreeBytes $Path
+  Write-Log "delete $What $Path ($([int]($b / 1MB)) MiB)"
+  Remove-Item -LiteralPath $Path -Recurse -Force
+  return $b
+}
+
+# A run failed when it has no best_model*.pth and its trainer log never printed the result JSON.
+function Test-FailedRun([System.IO.DirectoryInfo]$Dir) {
+  $stamp = $Dir.Name -replace '^xtts-skippy-', ''
+  $log = Join-Path $Train "logs\xtts-ft-$stamp.out.log"
+  $hasBest = @(Get-ChildItem -LiteralPath $Dir.FullName -Recurse -File -Filter 'best_model*.pth' -ErrorAction SilentlyContinue).Count -gt 0
+  $hasResult = (Test-Path -LiteralPath $log) -and (Select-String -LiteralPath $log -Pattern '"peak_vram_gib"' -Quiet)
+  return (-not $hasBest -and -not $hasResult)
+}
+
 function Invoke-Retention {
   $freed = [long]0
-  $best = Get-BestCheckpoint
-  if ($best) {
-    foreach ($f in @(Get-ChildItem -LiteralPath $RunDir -Recurse -File -Filter '*.pth' | Where-Object { $_.Name -match '^(best_model|checkpoint_)' -and $_.FullName -ne $best.FullName })) {
+  $runs = Join-Path $Train 'runs'
+  $all = @(Get-ChildItem -LiteralPath $runs -Directory | Where-Object { $_.Name -match '^xtts-skippy-\d{8}-\d{6}$' -and $_.FullName -ne $RunDir })
+  foreach ($d in @($all | Where-Object { Test-FailedRun $_ })) { $freed += Remove-Counted $d.FullName 'failed run' }
+  $others = @(Get-ChildItem -LiteralPath $runs -Directory | Where-Object { $_.Name -match '^xtts-skippy-\d{8}-\d{6}$' -and $_.FullName -ne $RunDir } | Sort-Object Name -Descending)
+  foreach ($d in @($others | Select-Object -Skip ([Math]::Max(0, $KeepRuns - 1)))) { $freed += Remove-Counted $d.FullName 'old run' }
+  # every remaining run keeps only its best checkpoint (also repairs a run whose earlier retention was skipped)
+  foreach ($d in @(@($RunDir) + @($others | Select-Object -First ([Math]::Max(0, $KeepRuns - 1)) | ForEach-Object FullName))) {
+    $best = Get-BestCheckpoint $d
+    if (-not $best) { continue }
+    foreach ($f in @(Get-ChildItem -LiteralPath $d -Recurse -File -Filter '*.pth' | Where-Object { $_.Name -match '^(best_model|checkpoint_)' -and $_.FullName -ne $best.FullName })) {
       Write-Log "delete $($f.FullName) ($([int]($f.Length / 1MB)) MiB)"; $freed += $f.Length; Remove-Item -LiteralPath $f.FullName -Force
     }
     Write-Log "kept best checkpoint $($best.FullName)"
-  }
-  $runs = Join-Path $Train 'runs'
-  $old = @(Get-ChildItem -LiteralPath $runs -Directory | Where-Object { $_.Name -match '^xtts-skippy-\d{8}-\d{6}$' -and $_.FullName -ne $RunDir } | Sort-Object Name -Descending | Select-Object -Skip ([Math]::Max(0, $KeepRuns - 1)))
-  foreach ($d in $old) {
-    $b = Get-TreeBytes $d.FullName
-    Write-Log "delete old run $($d.FullName) ($([int]($b / 1MB)) MiB)"; $freed += $b; Remove-Item -LiteralPath $d.FullName -Recurse -Force
   }
   Write-Log "retention freed $([int]($freed / 1MB)) MiB"
 }
@@ -203,16 +220,17 @@ function Invoke-Main {
   $hardEnd = (Get-Date).AddMinutes($MaxMinutes + 1)
   Write-Log ("expected window ~{0} min, hard end {1:HH:mm} (trainer cut off then; services restore + readiness wait follow, up to ~9 min more)" -f $expectMin, $hardEnd)
   if ($DryRun) { $plan | ForEach-Object { Write-Log "DRY RUN: $_" }; return }
-  foreach ($f in $Py, $Ft, $Split, $Check, (Join-Path $Data 'metadata_train.csv'), (Join-Path $Base 'model.pth')) {
+  $needed = @($Py, $Ft, $Split, $Check, (Join-Path $Data 'metadata_train.csv'), (Join-Path $Base 'model.pth'))
+  foreach ($f in $needed) {
     if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f" }
   }
   if ((Invoke-Native $Py @('-I', $Split, $Data, '--count', "$HeldOut")) -ne 0) { throw 'split-heldout.py failed' }
   $script:StopAt = @{}; $script:RestoreFailed = $false
-  $wasRunning = @('local-llm-voice', 'local-llm-llm', 'local-llm-tts' | Where-Object { (Get-Service -Name $_ -ErrorAction SilentlyContinue).Status -eq 'Running' })
+  $candidates = @('local-llm-voice', 'local-llm-llm', 'local-llm-tts')
+  $wasRunning = @($candidates | Where-Object { (Get-Service -Name $_ -ErrorAction SilentlyContinue).Status -eq 'Running' })
   $failure = $null; $t0 = Get-Date; $script:WindowEnd = $t0.AddMinutes($MaxMinutes)
   try {
-    Stop-GpuServices $wasRunning
-    Invoke-Trainer
+    Stop-GpuServices $wasRunning; Invoke-Trainer
     Invoke-Retention
   } catch { $failure = $_.Exception.Message; Write-Log "ERROR: $failure" }
   finally {
