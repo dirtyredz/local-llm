@@ -91,18 +91,23 @@ class Engine:
                             quiet >= sil_need and (emitted - base + k + frame) / rate >= min_end_s):
                         log.info("end-of-speech guard: %d chars, stopped after %.1f s (silence %.2f s)",
                                  len(text), (emitted - base + k + frame - quiet) / rate, quiet / rate)
-                        yield audio[:max(k + frame - quiet - base, 0)]
-                        return
+                        end = max(k + frame - quiet - base, 0)
+                        break
+                else:
+                    end = None
                 carry = buf[len(buf) // frame * frame:]
-                if cap is not None and (emitted + len(audio)) / rate > cap:  # cut at the cap, fading out: no click
-                    keep = max(int(cap * rate) - emitted, 0)
-                    audio = audio[:keep].copy()
+                cap_keep = max(int(cap * rate) - emitted, 0) if cap is not None else None
+                if cap_keep is not None and (end if end is not None else len(audio)) > cap_keep:
+                    audio = audio[:cap_keep].copy()  # cut at the cap, fading out: no click
                     n = min(int(rate * FADE_S), len(audio))
                     if n:
                         audio[-n:] *= np.linspace(1.0, 0.0, n, dtype=audio.dtype)
                     log.warning("runaway cap hit: %d chars, cap %.1f s; stream cut with a %d ms fade",
                                 len(text), cap, int(FADE_S * 1000))
                     yield audio
+                    return
+                if end is not None:
+                    yield audio[:end]
                     return
                 yield audio
                 emitted += len(audio)
