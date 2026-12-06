@@ -11,6 +11,13 @@
 - **Untried speed lever for S2:** `--moe-cache-mib` (GPU cache for RAM-resident experts; Unsloth reports ~2x decode on 16 GB cards). It spends VRAM, so it competes with the STT/TTS budget.
 - **Measured 2026-12-06 (N=30, UD-IQ4_NL, ctx 8192, MTP on), from devpc over Wi-Fi:** warm first content 115-119 ms on a short voice prompt (cold first request 776 ms); decode 42-55 tok/s (MTP accepted ~50-65% of drafted tokens); prompt 52-59 tok/s on ~20-token prompts. llama-server dedicated VRAM 8.6 GB (Windows perf counter; nvidia-smi shows N/A per process under WDDM), card total 13.9/16.4 GB with STT (1.95 GB) and TTS (2.95 GB) also resident; process RAM ~34 GB (RAM-side experts + engram table). Load to ready: ~10 s.
 
+## 2026-12-06 — S2: Skippy voice reference, LLM bind
+
+- **Voice reference:** kept the S1c 12.2 s file after measuring 9 candidates (README "Skippy reference pick"): highest clone similarity (0.715 vs 0.676-0.700), 0-0.8% STT WER, ~180 ms first audio. Pick by measurement, owner A/B later on the top-3 samples.
+- **LLM bind `0.0.0.0`** (run.ps1 and the manual rollback in uninstall.ps1), so tailnet clients reach 8080. Exposure stays firewall-scoped: `local-llm TCP 8080` (LAN, local 192.0.2.10) + `local-llm tailnet` (100.64.0.0/10), plus Tailscale's own `Tailscale-In` (tailnet IPs only, see GOTCHAS). Deployed 2026-12-06: listens on 0.0.0.0:8080, streamed completions answered from devpc on 192.0.2.10 and 192.0.2.30; firewall rules unchanged.
+- **Queue vs yield: queue stays the default** (no gate built). Measured: during a coding generation TTS first audio median 505 ms (max 698) vs 248 idle, STT final unchanged (~0.44 s), LLM -12% tok/s. A yield gate is needed only if coding and voice overlap in practice, and then must cancel/resume the in-flight generation, not just hold new requests (README "Combined benchmark").
+- **TTS idle penalty: keep-warm every 5 s with full synthesis + GPU graphics clock floor 1500 MHz** (`gpu-clock.ps1`, SYSTEM startup task). Measured (README "TTS first audio after idle"): client median 382 -> 227 ms, server 297-469 -> 156-391 ms. Costs ~20-25 W idle and a rare ~150 ms wait when a request lands on a keep-warm. Chosen over driver-global power settings (left untouched) because it is scoped to one command and undone by `gpu-clock.ps1 -Undo`. A box-local Windows startup task (not a Command Deck schedule): it is a boot-time device setting like the WinSW services, not a recurring job.
+
 ## 2026-12-06 — S3: boot services with WinSW as LocalService
 
 - **Wrapper:** WinSW v2.12.0 (stable, self-contained x64 exe, SHA-256 pinned in `scripts/service/install.ps1`), one copy per service. Chosen over a Task Scheduler "At startup" task for SCM restart-on-failure and size-rolled logs.
@@ -18,4 +25,5 @@
 - **Load order at boot:** all three are delayed-auto; `run.ps1` makes TTS wait for STT `/health` and the LLM wait for TTS `/health` (600 s cap, then start anyway), so model loads don't overlap on the shared 16 GB.
 - **Restarts:** 3 per hour (10 s delay), then stop: a broken install should not loop forever.
 - **Same flags as the manual launch:** the services call the existing `start.ps1` files; the LLM stays bound to `127.0.0.1,192.0.2.10` (so the tailnet rule reaches 8081/8082, not 8080).
+- _Superseded 2026-12-06 (S2):_ the LLM now binds `0.0.0.0` so the tailnet reaches 8080 too; see the S2 entry.
 - **TTS keep-warm in `server.py`** (not a sidecar): it already owns the GPU lock, so the warm-up is skipped while a request synthesises; a request arriving mid-warm-up waits for one first chunk (~0.2 s, ~1% of the time).

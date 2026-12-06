@@ -69,16 +69,17 @@ class Service:
         self.ready = True
         log.info("ready: %s in %.1f s, voices %s", self.engine_name, time.perf_counter() - t0, list(self.voices))
 
-    def keep_warm(self, every):
-        """Background thread: when idle for `every` s, run one short synthesis up to its first chunk."""
+    def keep_warm(self, every, text, full):
+        """Background thread: when idle for `every` s, synthesise `text` (whole, or up to its first chunk)."""
         voice = next(iter(self.voices.values()))
         while True:
-            time.sleep(1.0)
+            time.sleep(min(1.0, every / 2))
             if time.monotonic() - self.last_use < every or not self.gpu.acquire(blocking=False):
                 continue
             try:
-                for _ in self.engine.stream("Okay.", voice):
-                    break
+                for _ in self.engine.stream(text, voice):
+                    if not full:
+                        break
             except Exception as exc:
                 log.warning("keep-warm synthesis failed: %s", exc)
             finally:
@@ -88,15 +89,19 @@ class Service:
     def produce(self, text, voice, queue, loop, cancel):
         """Worker thread: run the engine's streaming generator, hand PCM bytes to the event loop."""
         sent = 0
-        self.last_use = time.monotonic()
+        t0 = self.last_use = time.monotonic()
         try:
             with self.gpu:
+                waited = time.monotonic() - t0
                 for chunk in self.engine.stream(text, voice):
                     if cancel.is_set():
                         log.info("client gone: synthesis stopped after %d chunks", sent)
                         break
                     pcm = (chunk.clip(-1.0, 1.0) * 32767.0).astype("<i2").tobytes()
                     loop.call_soon_threadsafe(queue.put_nowait, pcm)
+                    if sent == 0:
+                        log.info("first chunk %.0f ms after request (%.0f ms waiting for the GPU lock)",
+                                 (time.monotonic() - t0) * 1000, waited * 1000)
                     sent += 1
         except Exception as exc:  # reported to the client as a truncated stream, logged here
             log.exception("synthesis failed: %s", exc)
@@ -157,6 +162,8 @@ def main():
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8082)
     p.add_argument("--keep-warm-s", type=float, default=15.0, help="idle seconds between keep-warm syntheses (0 = off)")
+    p.add_argument("--keep-warm-text", default="Okay.", help="phrase the keep-warm synthesises")
+    p.add_argument("--keep-warm-full", action="store_true", help="synthesise the whole phrase, not only its first chunk")
     a = p.parse_args()
     if a.check:
         return check()
@@ -173,7 +180,7 @@ def main():
             log.exception("load failed")
             os._exit(2)
         if a.keep_warm_s > 0:
-            threading.Thread(target=service.keep_warm, args=(a.keep_warm_s,), daemon=True, name="keep-warm").start()
+            threading.Thread(target=service.keep_warm, args=(a.keep_warm_s, a.keep_warm_text, a.keep_warm_full), daemon=True, name="keep-warm").start()
 
     threading.Thread(target=load_or_exit, daemon=True, name="load").start()
     uvicorn.run(build_app(service), host=a.host, port=a.port, log_level="info")

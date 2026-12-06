@@ -37,7 +37,7 @@ On the box (`ssh ...` then), each script takes `-DryRun` and ends `OK` / `FAILED
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\host\prepare.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\serving\install.ps1            # -Quant UD-IQ3_XXS for the fallback
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\configure.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\serving\start.ps1 -Background -ListenAddress "127.0.0.1,192.0.2.10"
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\serving\start.ps1 -Background -ListenAddress "0.0.0.0"
 ```
 
 `start.ps1` without `-Background` runs the server in the current console (Ctrl+C stops it).
@@ -98,13 +98,59 @@ this project). CUDA sysmem fallback is left at the driver default; llama.cpp pla
   Clone check (cosine similarity of XTTS speaker embeddings vs the reference; 58 built-in non-clone XTTS voices score max 0.525, median 0.181): XTTS outputs 0.76-0.77, F5 outputs 0.83-0.88 for sentences >= 4 s (both ~0.49 for the 1 s sentence, too short to score). The voice-quality verdict is the owner's blinded A/B.
 - Outside the root (Windows-managed): the firewall rule; GPU shader cache `%LOCALAPPDATA%\D3DSCache` (driver). `uv python install` runs with `--no-registry`.
 
+### Skippy reference pick (S2, 2026-12-06)
+
+`scripts/voices/pick-ref.ps1` (devpc, `-DryRun`) installs each candidate as `voices\skippy\ref.wav`, restarts the TTS service, runs `probe.mjs` (3 sentences x 3 runs, STT round trip), then scores on the box with `score_refs.py`: **similarity = cosine of XTTS-v2 speaker-encoder embeddings (same method as S1c), each output (>= 3 s) vs the mean over the 26-clip comparison set minus the candidate's own clip**. Clip checks: STT transcript vs manifest (all 0 WER), set consistency, pause floor (5th-percentile 20 ms level, <= -40 dBFS). Rank: similarity (0.01 bands), 10-20 s first, WER, first audio.
+
+| Rank | Clip | s | Output sim | Output WER | First audio median / max ms | Clip set sim | Pause floor dB |
+|---|---|---|---|---|---|---|---|
+| 1 | **temp** (S1c clip, kept) | 12.2 | 0.715 | 0.008 | 179 / 223 | 0.842 | -54.8 |
+| 2 | ft_003 | 14.0 | 0.696 | 0 | 178 / 244 | 0.840 | -80.0 |
+| 3 | ft_009 | 14.1 | 0.700 | 0.015 | 178 / 257 | 0.837 | -84.6 |
+| - | ref_20s / ref_10s / ft_013 / ft_020 / ref_06s | | 0.690 / 0.684 / 0.678 / 0.678 / 0.676 | | 167-184 median | | |
+| excluded | ft_014 (set sim 0.708, > 0.1 below median 0.847) | 11.3 | 0.574 | | | | |
+
+Winner = the existing temporary clip, so the installed reference is unchanged (a copy is kept as `ref-temp.wav/.txt`). Top-3 samples: `C:\local-llm\tts\samples\refpick\` and devpc `.tmp\tts-samples\refpick\` (README + results.json). The spread is small (0.68-0.72); the owner's A/B decides.
+
+### TTS first audio after idle (S2, 2026-12-06)
+
+Target (ElevenLabs parity): first audio < ~500 ms after any idle gap. `node scripts/tts/probe.mjs --runs 3 --gaps 20,60,300` from devpc (Wi-Fi box, STT + LLM services up, idle), 77-char sentence; per cell the 3 runs (ms). "Server" = the TTS log line `first chunk N ms after request (N ms waiting for the GPU lock)`, i.e. compute only; client minus server = network.
+
+| Config | Client gap 20 s | 60 s | 300 s | Client median / max | Server gap 20 s | 60 s | 300 s |
+|---|---|---|---|---|---|---|---|
+| Before: keep-warm every 15 s, first chunk only | 670, 324, 328 | 372, 479, 412 | 395, 382, 377 | 382 / 670 | 421, 297, 328 | 360, 469, 391 | 391, 344, 359 |
+| Keep-warm every 5 s, full synthesis | 601, 323, 319 | 340, 177, 172 | 182, 271, 319 | 319 / 601 | 313, 281, 297 | 313 (156 waiting), 156, 172 | 157, 250, 312 |
+| **Kept: keep-warm 5 s full + GPU clock floor 1500 MHz** | 570, 381, 418 | 180, 177, 180 | 216, 227, 231 | **227 / 570** | 219, 375, 391 | 171, 156, 156 | 203, 203, 203 |
+
+- Compute after idle is now 156-391 ms (warm ~170). Every client sample over 500 ms was Wi-Fi: 570 = 219 server + ~350 network, 601 = 313 + ~290, 670 = 421 + ~250. The 20 s gap is the slowest cell in every config (cause not found).
+- The idle cost is GPU clocks: the RTX 4080 drops to 210 MHz (P8) within ~1 s of idle, so even a 5 s keep-warm finds it cold. `nvidia-smi -lgc 1500,3165` keeps the floor at 1500 MHz (boost unchanged); idle draw ~25 W -> ~45-50 W.
+- A keep-warm can hold the GPU lock when a real request arrives (seen once: 156 ms waiting).
+- Persistence: keep-warm via `run.ps1` (`KeepWarmS = 5; KeepWarmFull`). The clock lock needs admin (LocalService gets "does not have permission") and resets on reboot, so `scripts\service\gpu-clock.ps1` (admin, `-DryRun`) applies it and registers the startup task `local-llm-gpu-clock` (SYSTEM, runs `nvidia-smi -lgc 1500,3165`). Undo: `gpu-clock.ps1 -Undo` (`nvidia-smi -rgc` + removes the task). No driver-global setting (power mode, NVIDIA "prefer maximum performance") was changed. Pre-S2 TTS scripts kept on the box as `scripts\tts\*.pre-s2`.
+
+### Combined benchmark: voice during coding (S2, 2026-12-06)
+
+`scripts\benchmark\run.ps1` from devpc (3 runs each, all three services warm, keep-warm 5 s + clock floor on), STT clip `ref_06s` (5.87 s), TTS 77-char sentence, LLM = 600-token coding generation (`llm.mjs` on `run.ps1`). Results: devpc `.tmp\benchmark\20261206-044410\`.
+
+| Metric | Voice idle | Voice during a 600-token LLM generation |
+|---|---|---|
+| TTS first audio, client ms | 206, 248, 252 (median 248) | 698, 505, 331 (median 505) |
+| TTS first chunk, server ms (waiting for GPU lock) | 156, 218, 219 (0, 0, 63) | 671 (140), 469 (0), 297 (0) |
+| STT final after END_OF_AUDIO s | 0.245, 0.414, 0.469 (median 0.414) | 0.457, 0.444, 0.325 (median 0.444) |
+| STT REST wall s (5.87 s clip) | median 0.229 | median 0.330 |
+| LLM generation tok/s | alone 49.2, 56.0, 55.0 (median 55.0) | with voice 49.9, 47.9, 48.6 (median 48.6, -12%) |
+
+- GPU memory with all three warm: 13138 / 16376 MiB used (incl. desktop), ~3.2 GB free: the Amendment 3 budget holds.
+- LLM prompt processing: 759 tok/s on a 1729-token cold prompt; later runs reuse the prompt cache (4 new tokens), so the overlap measured is generation only. Overlap held for TTS in all 3 runs; for STT in 2 of 3 (run 1's LLM finished first).
+- Bars under load: **STT meets its bar** (final ~0.44 s, same as idle; idle spread is Wi-Fi). **TTS misses**: compute 297-671 ms vs ~200 idle; the network was only ~30 ms. A keep-warm that fired between runs added 140 ms of lock wait to the worst one.
+- Queue vs yield (Amendment 3), recommendation only, gate not built: keep **queue** (coding on one slot, never preempted) as long as voice and coding rarely overlap, since the cost is ~+300 ms on TTS first audio only while a generation is running and -12% LLM tok/s. If Command Deck will run coding jobs during voice sessions, **yield is needed**, but the Amendment 3 request gate (coding waits while voice is busy) only stops NEW coding requests; a generation already running still contends. The gate would have to cancel the in-flight generation and resume it afterwards (the prompt cache makes the re-prompt cheap) to protect the TTS bar. Cheap first step either way: skip the TTS keep-warm while the LLM is generating (it only adds lock waits then; the GPU is already clocked up).
+
 ## Boot services (S3, 2026-12-06)
 
 - Three Windows services, all **Automatic (delayed start)**, running as **NT AUTHORITY\LocalService** (no password; verified to run CUDA inference on the RTX 4080): `local-llm-stt` (8081), `local-llm-tts` (8082), `local-llm-llm` (8080). Nobody needs to log in.
 - Wrapper: WinSW v2.12.0 (`WinSW-x64.exe`, SHA-256 `05b82d46...b3a0da`, kept in `C:\local-llm\downloads\winsw\`), copied per service to `C:\local-llm\bin\winsw\local-llm-<svc>.exe` with its generated `.xml`.
 - Each service runs `scripts\service\run.ps1 -Service <svc>`: trims old per-launch logs (newest 10 kept), waits for the previous service's `/health` (boot load order STT -> TTS -> LLM, so the models load one at a time), stops any stale instance, then runs the area's `start.ps1` in the foreground with the same flags as the old manual launch.
 - Recovery: restart 10 s after a failure, at most 3 times per hour (then it stays stopped until the next hour or a manual start). Tested: killing the STT interpreter brought it back healthy in 13 s.
-- TTS keep-warm: after 15 s without a request the TTS service synthesises "Okay." up to its first chunk (discarded), meant to hide the idle penalty (`server.py --keep-warm-s`, 0 = off). It does NOT fully do so yet: first audio after 40 s idle 340-576 ms (see GOTCHAS); warm requests median 180 ms.
+- TTS keep-warm: after 5 s without a request the TTS service synthesises "Okay." in full (discarded) (`server.py --keep-warm-s/--keep-warm-full`, 0 = off), plus the GPU clock floor from `gpu-clock.ps1`; results in "TTS first audio after idle" above.
 - Reboot test 2026-12-06 (nobody logged in, no auto-logon): boot 03:14:19 CT, services start 03:16:30 (delayed start ~2 min), STT healthy 03:16:37, TTS 03:17:03, LLM 03:17:17, i.e. all three answer ~3 min after power-on.
 - Logs: wrapper stdout/stderr `C:\local-llm\logs\service\local-llm-<svc>.{out,err,wrapper}.log` (rolled at 10 MB, 5 kept); per-launch logs as before (`logs\llama-server-*.log`, `logs\serving-start-*.log`, `stt\logs\`, `tts\logs\`, newest 10 kept).
 - Commands (on the box, from any directory; each takes `-DryRun` and ends `OK` / `FAILED (exit N)`). Copy scripts first: `scp -r scripts/service scripts/health user@192.0.2.10:C:/local-llm/scripts/`.
