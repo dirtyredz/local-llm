@@ -87,6 +87,7 @@ function Invoke-Trainer {
   Write-Log "> $Py $($trainArgs -join ' ')"
   $t0 = Get-Date; $peak = 0; $seen = 0; $samples = 0
   $proc = Start-Process -FilePath $Py -ArgumentList $trainArgs -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+  $null = $proc.Handle   # cache the handle, else ExitCode can read back empty
   $timedOut = $false
   while (-not $proc.HasExited) {
     Start-Sleep -Seconds 5
@@ -100,12 +101,27 @@ function Invoke-Trainer {
     }
   }
   foreach ($l in @(Get-Content -LiteralPath $out -ErrorAction SilentlyContinue | Select-String '^\[epoch-done\]' | Select-Object -Skip $seen)) { Write-Log $l.Line }
+  $proc.WaitForExit()
   $secs = [int]((Get-Date) - $t0).TotalSeconds
   Write-Log "trainer finished: $secs s wall, peak VRAM (nvidia-smi, whole GPU incl. STT) $peak MiB over $samples samples; stdout $out, stderr $err"
   Get-Content -LiteralPath $out -Tail 3 -ErrorAction SilentlyContinue | ForEach-Object { Write-Log "  | $_" }
   if ($timedOut) { throw "trainer exceeded -MaxMinutes $MaxMinutes" }
-  if ($proc.ExitCode -ne 0) { throw "trainer exited with $($proc.ExitCode); see $err" }
+  $resultPrinted = [bool](Select-String -LiteralPath $out -Pattern '"peak_vram_gib"' -Quiet -ErrorAction SilentlyContinue)
+  $ckpt = @(Get-ChildItem -LiteralPath $RunDir -Recurse -Filter '*.pth' -ErrorAction SilentlyContinue).Count -gt 0
+  if ($proc.ExitCode -ne 0 -and -not ($resultPrinted -and $ckpt)) { throw "trainer exited with '$($proc.ExitCode)' (result JSON printed: $resultPrinted, checkpoints: $ckpt); see $err" }
   Write-Log "run folder: $RunDir  (training output under run\training\GPT_XTTS_FT-*)"
+}
+
+function Wait-Ready([string[]]$Names) {
+  $ports = @{ 'local-llm-tts' = 8082; 'local-llm-llm' = 8080; 'local-llm-voice' = 4390 }
+  foreach ($n in $Names) {
+    $deadline = (Get-Date).AddSeconds(180); $ok = $false
+    while (-not $ok -and (Get-Date) -lt $deadline) {
+      try { $ok = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "http://127.0.0.1:$($ports[$n])/health").StatusCode -eq 200 } catch { }
+      if (-not $ok) { Start-Sleep -Seconds 3 }
+    }
+    Write-Log "$n /health :$($ports[$n]) $(if ($ok) { 'ready' } else { 'NOT READY after 180 s' })"
+  }
 }
 
 function Restore-Services([string[]]$Names) {
@@ -140,6 +156,7 @@ function Invoke-Main {
   finally {
     $restore = @('local-llm-tts', 'local-llm-llm', 'local-llm-voice' | Where-Object { $wasRunning -contains $_ })
     Restore-Services $restore
+    Wait-Ready $restore
   }
   $health = Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Check, '-Local', '-Root', $Root)
   Write-Log ("total downtime window: {0} s (stop of the first service to health check done)" -f [int]((Get-Date) - $t0).TotalSeconds)
