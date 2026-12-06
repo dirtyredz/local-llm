@@ -34,7 +34,7 @@ $Services = @{
   stt = @{ Script = 'scripts\stt\start.ps1'; After = $null; Logs = @('stt\logs\stt-start-*.log')
     Args = @{ Model = 'large-v3-turbo'; Port = 8081; ListenAddress = '0.0.0.0'; SameOutputThreshold = 3 } }
   tts = @{ Script = 'scripts\tts\start.ps1'; After = 8081; Logs = @('tts\logs\tts-start-*.log')
-    Args = @{ Engine = 'xtts'; Port = 8082; ListenAddress = '0.0.0.0' } }
+    Args = @{ Engine = 'xtts'; Port = 8082; ListenAddress = '0.0.0.0'; KeepWarmS = 5; KeepWarmFull = $true } }
   llm = @{ Script = 'scripts\serving\start.ps1'; After = 8082; Logs = @('logs\llama-server-*.log', 'logs\serving-start-*.log')
     Args = @{ Quant = 'UD-IQ4_NL'; NCpuMoe = 30; Context = 8192; Port = 8080; ListenAddress = '0.0.0.0'; ModelAlias = 'qwen4-35b-a3b' } }
 }
