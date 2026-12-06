@@ -5,3 +5,13 @@
 docs/plans/*.events.jsonl
 docs/plans/*.job.json
 docs/plans/*.stderr.log
+
+# Never track audio/models/secrets
+*.wav
+*.mp3
+*.flac
+*.gguf
+*.safetensors
+*.pt
+*.onnx
+*.env
