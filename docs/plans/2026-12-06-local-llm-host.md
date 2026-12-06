@@ -69,6 +69,8 @@ Diagnosis: none (new infrastructure setup; no reported regression).
 
 ## Placement
 
+> **SUPERSEDED (2026-12-06, as built):** the Placement table and Serving choice below are the original draft. Built: **llama.cpp `llama-server`** (b13024, qwen4-35b-a3b UD-IQ4_NL, MTP, `--n-cpu-moe 31`), not Ollama; no `scripts/models/` and no shared `scripts/execution/Run.psm1` (each script carries an inline run block, see STRUCTURE.md). Slices S1..S1h, S2, S3 added `scripts/{stt,tts,voices,livekit,train}/` plus voice-service/LiveKit services. The live file list is `STRUCTURE.md` Layout; the runbook and results tables are `README.md`. Chosen scope + Amendments above win over everything below.
+
 This repository has no application source root: `STRUCTURE.md` assigns implementation to `scripts/<area>/`. Keep each file below approximately 800 lines.
 
 | Path | Responsibility |
