@@ -1,0 +1,8 @@
+# F5-TTS engine venv (tts\venv-f5). Installed with: uv pip install --torch-backend cu126 -r <this>
+# torchcodec (an f5-tts dependency) has no win_amd64 wheel on the PyTorch cu126 index; take PyPI's.
+torch==2.8.0
+torchaudio==2.8.0
+torchcodec @ https://files.pythonhosted.org/packages/9b/e7/a2fa7ed9c81d7d683d37ca7204007b421c0537132364a9cfd8d577f19a96/torchcodec-0.7.0-cp312-cp312-win_amd64.whl#sha256=ac942831bff02e6041d8718b71c6f63e4e37c05dd95e72863725c9dbef0d4a7b
+f5-tts==1.2.0
+uvicorn==0.55.0
+starlette==1.10.0
