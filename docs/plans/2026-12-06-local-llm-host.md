@@ -28,6 +28,13 @@ Goal now: gpubox hosts the whole local voice stack (STT + LLM brain + TTS) so it
 - **Then:** S2 combined benchmark (STT -> LLM -> TTS end to end, warm and all three resident), S3 boot services for all three with health, S4 CD handoff, then coding model tuning.
 - **Fit risk to measure, not assume:** the CD plan names XTTS-v2/F5/Chatterbox and faster-whisper as candidates measured on devpc; gpubox numbers replace those. The CD plan keeps Claude as the brain; a local LLM brain needs a quality comparison on CD's side, which this stack enables but does not decide.
 
+## Amendment 2 2026-12-06 (Skippy correction): STT + TTS first, LLM optional
+
+- ElevenLabs today does STT + TTS + turn-taking; the brain is already Claude (Skippy). Replacing ElevenLabs = STT + TTS (+ VAD/turn-taking) parity. The local LLM is an optional fast-path/fallback and is NOT on the cutover path: S1 stops at "one endpoint answering"; no LLM tuning. Order: S1 (LLM, wrap up) -> S1b STT -> S1c TTS -> S2 combined benchmark -> S3 boot services.
+- **Parity bar (to agree with CD lead):** TTS in the Skippy voice (quality judged by owner A/B in CD's S3); streaming first audio < ~500 ms; STT accuracy on the owner's speech (CD's frozen real corpus).
+- **Reference clips:** `scripts/voices/prepare-clips.ps1` picks 6 s / 10 s / 20 s reference clips with transcripts + a ~5 min comparison set, copied to `C:\local-llm\voices\`. Audio never committed.
+- **Agreed with CD lead (command-deck-9f):** ports 8080/8081/8082, GET /health each, one TTS resident at a time; STT input 16 kHz mono PCM s16le over ws (and 16 kHz mono WAV for POST /v1/audio/transcriptions); TTS output raw PCM s16le 24 kHz mono streamed, real rate declared in a response header; CD sends only a `voice` id, the box owns the reference files; CD adds `VOICE_STT_URL` / `VOICE_TTS_URL` env vars. If a TTS candidate's native rate differs, resample server-side to 24 kHz or declare the rate.
+
 ## Owner asks (verbatim)
 
 | # | Owner's words (verbatim, with source) | Slice | Real-data acceptance check | Status |
