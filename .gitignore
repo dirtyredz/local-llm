@@ -2,3 +2,6 @@
 .structure-review-paused
 .tmp/
 .docket/
+docs/plans/*.events.jsonl
+docs/plans/*.job.json
+docs/plans/*.stderr.log
