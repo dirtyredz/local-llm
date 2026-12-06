@@ -7,3 +7,4 @@
 - **llama-server `--fit` defaults to on** and rewrites unset placement arguments; `start.ps1` passes `--fit off` so `--n-cpu-moe` is what decides the VRAM split.
 - **Thinking is on by default** for Qwen4 (`reasoning_effort=high`); for voice, the server starts with `--reasoning off`, otherwise first content waits behind the reasoning stream.
 - **VRAM is shared with STT/TTS** (ports 8081/8082 later): don't lower `-NCpuMoe` to fill the card.
+- **Hugging Face downloads can stall** on one CDN connection (seen 2026-12-06: ~1.8 MB/s instead of ~45 MB/s). `install.ps1` passes `--speed-limit 1000000 --speed-time 60` so curl drops a slow connection and retries with resume (`-C -`); rerunning the script also resumes from the `.part` file.

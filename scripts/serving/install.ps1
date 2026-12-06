@@ -55,7 +55,7 @@ function Get-Artifact([string]$Url, [string]$Path, [hashtable]$Item) {
   if ($DryRun) { Write-Log ('DRY RUN: would download {0:N2} GB {1} -> {2}' -f ($Item.Size / 1GB), $Url, $Path); return }
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
   $part = "$Path.part"
-  $code = Invoke-Native 'curl.exe' @('-L', '-sS', '--fail', '--retry', '10', '--retry-all-errors', '-C', '-', '-o', $part, $Url)
+  $code = Invoke-Native 'curl.exe' @('-L', '-sS', '--fail', '--retry', '10', '--retry-all-errors', '--speed-limit', '1000000', '--speed-time', '60', '-C', '-', '-o', $part, $Url)
   if ($code -ne 0) { throw "curl failed (exit $code) for $Url; rerun to resume" }
   Move-Item -LiteralPath $part -Destination $Path -Force
   if (-not (Get-Verified $Path $Item)) { throw "size mismatch after download: $Path" }
