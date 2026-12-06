@@ -1,0 +1,8 @@
+# XTTS-v2 fine-tune venv (train\xtts-ft\venv). Installed with: uv pip install --torch-backend cu126 -r <this>
+# Same engine pins as scripts\tts\requirements-xtts.txt (coqui-tts 0.28.0 ships the xtts_ft_demo recipe + coqui-tts-trainer).
+torch==2.8.0
+torchaudio==2.8.0
+coqui-tts==0.28.0
+six==1.17.0  # imported by coqui-tts text utils but not declared by it
+transformers==5.20.2  # newest at the coqui-tts 0.28.0 release
+tensorboard==2.22.0  # the recipe's dashboard logger

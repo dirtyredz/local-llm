@@ -282,3 +282,47 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network
 ```
   Then delete `C:\local-llm\voice-service`, `C:\local-llm\bin\uv` and `config\secrets\voice.env` if wanted (CD's rollback of a bad deploy is its own: put the previous code back and `Restart-Service local-llm-voice`).
 - **Verified 2026-12-06:** `Get-Service local-llm-voice` Stopped / Manual (LocalService); `uv --version` 0.13.13; `voice.env` ACL read back as above; firewall rule read back; `check.ps1 -Local` passes for stt/tts/llm/livekit with the voice checks SKIPPED.
+
+## Fine-tuning tooling (S1e, 2026-12-06)
+
+Installed and smoke-tested only; no real training has been run. Everything is under `C:\local-llm\train\`: one venv per tool, managed CPython 3.12.16 in `train\python` (uv `--no-registry`), and every cache (uv, pip, HF_HOME, TEMP, XDG, Triton, Inductor, Unsloth's `unsloth_compiled_cache`) inside `train\`. Native Windows (the box has no WSL). Base models are copies in `train\models\` (the live TTS's `tts\models\` is only read).
+
+| Tool | venv | Versions |
+|---|---|---|
+| Unsloth QLoRA | `train\unsloth\venv` | unsloth 2026.12.3, unsloth-zoo 2026.12.2, torch 2.8.0+cu126, triton-windows 3.4.0.post21, bitsandbytes 0.50.2, transformers 5.17.0, trl 1.15.0, peft 0.22.0, xformers 0.0.32.post2 |
+| XTTS-v2 GPT fine-tune | `train\xtts-ft\venv` | coqui-tts 0.28.0 (its `TTS.demos.xtts_ft_demo` recipe) + coqui-tts-trainer 0.4.0, torch 2.8.0+cu126, transformers 5.20.2 |
+| F5-TTS fine-tune | `train\f5-ft\venv` | F5-TTS 1.2.0 release source (`train\src\F5-TTS-1.2.0`, zip SHA-256 `45d4d358...a2b4`), editable; torch 2.8.0+cu126 |
+
+**Install** (copy `scripts\train` to `C:\local-llm\scripts\train\` first; `-DryRun` first; logs in `train\logs\`):
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\train\install-unsloth.ps1          # -Smoke: 1-step QLoRA
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\train\install-tts-ft.ps1           # -Engine xtts|f5, -Smoke: few-step runs on 4 clips
+```
+**Dataset** (from devpc, any directory; needs `scripts\voices\prepare-clips.ps1`'s `.tmp\voices`): `powershell -File scripts\train\prepare-dataset.ps1` builds `.tmp\train-data\skippy` and replaces `C:\local-llm\train\data\skippy` on the box: `wavs\` (24 kHz mono), `metadata.csv` (LJSpeech), `metadata_train.csv` / `metadata_eval.csv` (Coqui recipe), `metadata_f5.csv` (F5 `prepare_csv_wavs` input, absolute box paths), `dataset.json`. 2026-12-06 build: **95 clips, 18.1 min** (22 manifest ft clips + 73 new 2-15 s segments transcribed by the box STT), 92 train / 3 eval. STT-vs-manifest agreement on the 22 ft clips: WER 0.0 on all 22 (the manifest transcripts came from the same STT, so this shows the transcripts are reproducible, not that they are correct).
+
+**Smoke results 2026-12-06** (GPU freed by stopping only `local-llm-llm`, twice: 05:34:26-05:35:52 and 05:36:58-05:37:45 CT):
+- **Unsloth QLoRA:** 1 step on the 20-example MADE-UP toy set (tooling test only), Qwen3-1.7B bnb-4bit, LoRA r16: loss 7.212, peak VRAM 1.6 GiB reserved, 5.8 s training, 18.6 s total; adapter in `train\runs\smoke-llm\`. This passed when `smoke_llm.py` was run directly; run through `install-unsloth.ps1 -Smoke` it crashed twice (access violation while `datasets` pickles the tokenizer for its fingerprint), see GOTCHAS.
+- **F5-TTS:** `prepare_csv_wavs` + `finetune_cli` on 4 WAV files, 2 epochs = 8 updates, loss 0.58 -> 0.47, ~10 s training; checkpoint `src\F5-TTS-1.2.0\ckpts\skippy_smoke\model_last.pt` (5.4 GB). Peak VRAM not measured.
+- **XTTS-v2:** import/`--help` checks pass; the few-step run did NOT complete (first a BOM in the smoke CSV header, then the recipe's rule that wavs sit under the CSV folder). Both are fixed in the scripts but the fixed run has not been executed yet.
+
+### First experiment
+
+Pause the services first (admin PowerShell on the box) and restart them after; check with `scripts\health\check.ps1 -Local`:
+- LLM QLoRA: `Stop-Service local-llm-llm` (frees ~9 GB). STT/TTS can stay up for a 1.7B-4B model.
+- TTS fine-tune: `Stop-Service local-llm-llm, local-llm-tts` (and `local-llm-voice`, which needs the TTS). Start them again with `Start-Service local-llm-tts, local-llm-llm` (+ `local-llm-voice` if it was running).
+
+Set the rooted environment in the shell first (the installers set the same): `$env:HF_HOME='C:\local-llm\train\hf'; $env:TEMP='C:\local-llm\train\tmp'; $env:TMP=$env:TEMP; $env:XDG_CACHE_HOME='C:\local-llm\train\cache\xdg'; $env:TRITON_CACHE_DIR='C:\local-llm\train\cache\triton'; cd C:\local-llm\train`.
+
+1. **LLM QLoRA** (expected ~2 GB VRAM for Qwen3-1.7B 4-bit at 512 tokens; ~5-7 GB for a 4B at 2k): edit the toy `rows` in a copy of `smoke_llm.py` to load your JSONL, then
+   `unsloth\venv\Scripts\python.exe -I C:\local-llm\scripts\train\smoke_llm.py --model unsloth/Qwen3-4B-unsloth-bnb-4bit --out runs\qlora-1 --steps 200`
+2. **XTTS-v2** (expected ~8-10 GB VRAM at batch 2; the recipe's own default is 6 epochs, grad-accum 126):
+   `xtts-ft\venv\Scripts\python.exe -I C:\local-llm\scripts\train\xtts_ft.py --data data\skippy --base models\XTTS-v2 --out runs\xtts-1 --epochs 6 --batch 2 --grad-accum 126`
+   Output: `runs\xtts-1\run\training\GPT_XTTS_FT-*\best_model.pth` + the base `config.json`/`vocab.json`; to try it, point a copy of the TTS engine at that checkpoint (do not overwrite `tts\models\XTTS-v2`).
+3. **F5-TTS** (expected ~10-14 GB VRAM full fine-tune at 3200 frames/batch; `--bnb_optimizer` cuts the Adam state):
+   ```
+   f5-ft\venv\Scripts\python.exe -m f5_tts.train.datasets.prepare_csv_wavs data\skippy\metadata_f5.csv src\F5-TTS-1.2.0\data\skippy_pinyin
+   f5-ft\venv\Scripts\f5-tts_finetune-cli.exe --exp_name F5TTS_v1_Base --dataset_name skippy --finetune --pretrain models\F5TTS_v1_Base\model_1250000.safetensors --tokenizer pinyin --learning_rate 1e-5 --batch_size_per_gpu 3200 --batch_size_type frame --max_samples 64 --epochs 50 --num_warmup_updates 100 --save_per_updates 500 --last_per_updates 100 --keep_last_n_checkpoints 2 --logger tensorboard
+   ```
+   Checkpoints land in `src\F5-TTS-1.2.0\ckpts\skippy\` (`model_last.pt` is ~5.4 GB with optimizer state).
+
+Outside `C:\local-llm`: nothing new from S1e (checked the user profile for `.cache`, `.triton`, `AppData\Local\{uv,torch,triton,unsloth}`, `AppData\Roaming\uv`; the only hit, `AppData\Local\uv`, was last written 05:07 CT, before S1e started); Python registry entries are suppressed with `--no-registry`.
