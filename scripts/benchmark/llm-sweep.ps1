@@ -23,7 +23,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][string[]]$Settings,
-  [string[]]$CodeFile = @('C:\local-llm\scripts\service\install.ps1', 'C:\local-llm\scripts\livekit\install.ps1'),
+  [string[]]$CodeFile = @('C:\local-llm\scripts\service\install.ps1', 'C:\local-llm\scripts\voice\livekit\install.ps1'),
   [int]$Runs = 3,
   [int]$MaxTokens = 600,
   [int]$Port = 8090,

@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Runs ON the box (admin), from any directory. Steps (each idempotent, none touches the other services):
-    1. bin\uv\uv.exe: the pinned uv 0.13.13 (same version/SHA-256 as scripts\stt\install.ps1): copied from
+    1. bin\uv\uv.exe: the pinned uv 0.13.13 (same version/SHA-256 as scripts\voice\stt\install.ps1): copied from
        stt\bin\uv-0.13.13\uv.exe when present, otherwise downloaded (SHA-256 checked);
     2. config\secrets\voice.env with VOICE_LOCAL_SERVICE_SECRET=<32 random bytes, hex>: created only when
        missing (never regenerated, never printed), same ACL as livekit.env (SYSTEM + Administrators full,

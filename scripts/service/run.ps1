@@ -36,9 +36,9 @@ $ErrorActionPreference = 'Stop'
 $ScriptName = "service-run-$Service"
 
 $Services = @{
-  stt = @{ Script = 'scripts\stt\start.ps1'; After = $null; Logs = @('stt\logs\stt-start-*.log')
+  stt = @{ Script = 'scripts\voice\stt\start.ps1'; After = $null; Logs = @('stt\logs\stt-start-*.log')
     Args = @{ Model = 'large-v3-turbo'; Port = 8081; ListenAddress = '0.0.0.0'; SameOutputThreshold = 3 } }
-  tts = @{ Script = 'scripts\tts\start.ps1'; After = 8081; Logs = @('tts\logs\tts-start-*.log')
+  tts = @{ Script = 'scripts\voice\tts\start.ps1'; After = 8081; Logs = @('tts\logs\tts-start-*.log')
     Args = @{ Engine = 'xtts'; Port = 8082; ListenAddress = '0.0.0.0'; KeepWarmS = 5; KeepWarmFull = $true } }
   llm = @{ Script = 'scripts\serving\start.ps1'; After = 8082; Logs = @('logs\llama-server-*.log', 'logs\serving-start-*.log')
     Args = @{ Quant = 'UD-IQ4_NL'; NCpuMoe = 31; Context = 32768; Port = 8080; ListenAddress = '0.0.0.0'; ModelAlias = 'qwen4-35b-a3b' } }
@@ -84,7 +84,7 @@ function Invoke-LiveKit {
   $exe = Join-Path $Root 'bin\livekit\livekit-server.exe'
   $config = Join-Path $Root 'livekit\livekit.yaml'
   $envFile = Join-Path $Root 'config\secrets\livekit.env'
-  foreach ($f in $exe, $config, $envFile) { if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (run scripts\livekit\install.ps1)" } }
+  foreach ($f in $exe, $config, $envFile) { if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (run scripts\voice\livekit\install.ps1)" } }
   foreach ($p in @(Get-Process livekit-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })) {
     if ($DryRun) { Write-Log "DRY RUN: would stop stale livekit-server pid $($p.Id)"; continue }
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue

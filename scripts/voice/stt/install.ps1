@@ -5,7 +5,7 @@
 .DESCRIPTION
   Runs ON the box, from any directory. Fetches a pinned uv (SHA-256 checked) into stt\bin, lets it
   install a managed CPython 3.12 into stt\python and a venv into stt\venv, installs
-  scripts\stt\requirements.txt there, then downloads the faster-whisper CTranslate2 models into
+  scripts\voice\stt\requirements.txt there, then downloads the faster-whisper CTranslate2 models into
   stt\models\<name>. Every cache uv, pip, Hugging Face or Python could use (UV_CACHE_DIR, HF_HOME,
   TEMP/TMP, XDG dirs) is pointed inside stt\ first. Finishes with server.py --check (CUDA visible).
   Ends with OK / FAILED and exit code (0 ok, 1 prerequisite missing, 2 failed).
@@ -61,7 +61,7 @@ function Invoke-Main {
   foreach ($t in 'curl.exe', 'tar.exe') { if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { Complete-Run 1 "$t not found" } }
   $requirements = Join-Path $PSScriptRoot 'requirements.txt'
   $server = Join-Path $PSScriptRoot 'server.py'
-  foreach ($f in $requirements, $server) { if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (copy the whole scripts\stt folder)" } }
+  foreach ($f in $requirements, $server) { if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (copy the whole scripts\voice\stt folder)" } }
   Write-Log ('disk C: free {0:N1} GB' -f ((Get-PSDrive C).Free / 1GB))
   if ($DryRun) {
     Write-Log "DRY RUN: would create $Stt\{bin,downloads,python,cache,hf,models,tmp,logs} and point TEMP/UV_CACHE_DIR/HF_HOME there"

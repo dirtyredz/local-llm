@@ -2,7 +2,7 @@
 // For each sentence x run: POST /v1/audio/speech, time request -> first PCM chunk and -> end,
 // save the PCM as a WAV, then (with --stt) resample to 16 kHz with ffmpeg, transcribe it on the STT
 // service and report the word error rate against the input text (intelligibility check).
-//   node scripts/tts/probe.mjs --out .tmp/tts-probe [--url http://192.0.2.10:8082] [--voice skippy]
+//   node scripts/voice/tts/probe.mjs --out .tmp/tts-probe [--url http://192.0.2.10:8082] [--voice skippy]
 //        [--runs 3] [--stt http://192.0.2.10:8081] [--text "..."]... [--cancel-after-first]
 //        [--gaps 20,60,300]   (idle-penalty mode: wait each gap, then time one sentence)
 import { spawnSync } from 'node:child_process';

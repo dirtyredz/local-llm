@@ -6,7 +6,7 @@ get_conditioning_latents), the same method as the S1c clone check. For every cli
   clips[<name>].set_sim   mean cosine vs every OTHER clip (single-speaker consistency of the clip)
   clips[<name>].floor_db  5th-percentile 20 ms frame level = the pauses between words (a music bed keeps it high)
   outputs[<file>].set_sim mean cosine of a TTS output vs the whole set minus the candidate's own clip
-Output file names are <candidate>-s<sentence>-r<run>.wav (scripts/tts/probe.mjs --tag <candidate>).
+Output file names are <candidate>-s<sentence>-r<run>.wav (scripts/voice/tts/probe.mjs --tag <candidate>).
   python -I score_refs.py --model-dir C:\\local-llm\\tts\\models\\XTTS-v2 --clips <dir> --outputs <dir> --json <file>
 """
 import argparse

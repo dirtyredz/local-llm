@@ -8,7 +8,7 @@
   to its generated local-llm-<svc>.xml. Each service runs scripts\service\run.ps1 -Service <svc>,
   which waits for the previous service's /health (load order STT -> TTS -> LLM) and then runs the
   existing start script in the foreground with the manual launch's flags. LiveKit (no GPU, no load
-  order) runs bin\livekit\livekit-server.exe; scripts\livekit\install.ps1 provisions it first.
+  order) runs bin\livekit\livekit-server.exe; scripts\voice\livekit\install.ps1 provisions it first.
   The voice-service (-Service voice, Command Deck code deployed later; prepare with scripts\service\voice-install.ps1)
   runs scripts\service\run.ps1 -Service voice and is registered Stopped with start type Manual, no restart
   policy and never started here, until -Finalize is run after the first good deploy (Automatic delayed +
@@ -50,9 +50,9 @@ $WinswUrl = 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.
 $WinswSha256 = '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da'
 # Start order = boot load order (run.ps1 enforces it at boot by waiting on /health). LiveKit has no order.
 $AllServices = [ordered]@{
-  stt = @{ Port = 8081; Health = '/health'; Logs = 'logs\service'; Needs = 'scripts\stt\start.ps1'
+  stt = @{ Port = 8081; Health = '/health'; Logs = 'logs\service'; Needs = 'scripts\voice\stt\start.ps1'
     Name = 'local-llm STT (8081)'; Description = 'faster-whisper speech-to-text (WhisperLive ws + /v1/audio/transcriptions), C:\local-llm\stt' }
-  tts = @{ Port = 8082; Health = '/health'; Logs = 'logs\service'; Needs = 'scripts\tts\start.ps1'
+  tts = @{ Port = 8082; Health = '/health'; Logs = 'logs\service'; Needs = 'scripts\voice\tts\start.ps1'
     Name = 'local-llm TTS (8082)'; Description = 'XTTS-v2 streaming text-to-speech (/v1/audio/speech), C:\local-llm\tts' }
   llm = @{ Port = 8080; Health = '/health'; Logs = 'logs\service'; Needs = 'scripts\serving\start.ps1'
     Name = 'local-llm LLM (8080)'; Description = 'llama-server Qwen4-35B-A3B (OpenAI /v1), C:\local-llm\bin' }
@@ -116,7 +116,7 @@ function Remove-Existing([string]$Id) {
 
 function Stop-Manual {
   foreach ($area in @('stt', 'tts') | Where-Object { $Services.Contains($_) }) {
-    $script = Join-Path $Root "scripts\$area\start.ps1"
+    $script = Join-Path $Root "scripts\voice\$area\start.ps1"
     if ($DryRun) { Write-Log "DRY RUN: would run $script -Stop"; continue }
     & $script -Stop -Root $Root | Out-Null
     Write-Log "manual $area instance stopped ($script -Stop)"
@@ -162,7 +162,7 @@ function Invoke-Main {
   foreach ($f in @('scripts\service\run.ps1') + @($Services.Values | ForEach-Object { $_.Needs })) {
     if (Test-Path -LiteralPath (Join-Path $Root $f)) { continue }
     if ($DryRun) { Write-Log "DRY RUN: $Root\$f is missing (a real run stops here)"; continue }
-    Complete-Run 1 "missing $Root\$f (copy scripts\ from the repo first; LiveKit: scripts\livekit\install.ps1)"
+    Complete-Run 1 "missing $Root\$f (copy scripts\ from the repo first; LiveKit: scripts\voice\livekit\install.ps1)"
   }
   $winsw = Get-Winsw
   $bin = Join-Path $Root 'bin\winsw'

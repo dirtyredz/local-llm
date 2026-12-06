@@ -3,7 +3,7 @@
   Build the Skippy voice fine-tune set on devpc and copy it to the box (C:\local-llm\train\data\skippy).
 
 .DESCRIPTION
-  Runs on devpc, from any directory. Reads scripts\voices\prepare-clips.ps1's output in the main
+  Runs on devpc, from any directory. Reads scripts\voice\voices\prepare-clips.ps1's output in the main
   checkout's gitignored .tmp\voices (manifest.json, clips\ft_*, wav\skippy_{16,24}k.wav), then
   build_dataset.py (in that folder's venv: numpy + soundfile; needs ffmpeg) writes an LJSpeech-style
   set to .tmp\train-data\skippy: wavs\ (24 kHz mono), metadata.csv, metadata_train/eval.csv (Coqui
@@ -47,7 +47,7 @@ try {
   if ($DryRun) { $steps | ForEach-Object { "DRYRUN: $_" }; 'OK (dry run)'; return }
 
   foreach ($f in (Join-Path $VoicesDir 'manifest.json'), (Join-Path $VoicesDir 'wav\skippy_24k.wav'), $py) {
-    if (-not (Test-Path $f)) { throw "missing $f (run scripts\voices\prepare-clips.ps1 first)" }
+    if (-not (Test-Path $f)) { throw "missing $f (run scripts\voice\voices\prepare-clips.ps1 first)" }
   }
   if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { throw 'ffmpeg missing: winget install Gyan.FFmpeg' }
   if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }

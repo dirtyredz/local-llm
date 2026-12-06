@@ -12,7 +12,7 @@
   the console and logs\stt-start-<stamp>.log.
   -Background: relaunches this script in foreground mode as a hidden, session-independent process
   (WMI Win32_Process.Create, survives the SSH session), waits for /health 200, and ends.
-  -Stop: stops a running server (python processes running scripts\stt\server.py).
+  -Stop: stops a running server (python processes running scripts\voice\stt\server.py).
   Exit codes: 0 ok, 1 prerequisite missing, 2 failed.
 
 .PARAMETER Model
@@ -41,7 +41,7 @@ $ScriptName = 'stt-start'
 $Stt = Join-Path $Root 'stt'
 
 function Get-ServerProcess {
-  @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like '*scripts\stt\server.py*' })
+  @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like '*scripts\voice\stt\server.py*' })
 }
 
 function Set-SttEnvironment {
@@ -69,7 +69,7 @@ function Start-Hidden {
     if (-not (Get-Process -Id $r.ProcessId -ErrorAction SilentlyContinue)) { throw 'server exited during load; see the newest stt\logs\stt-start-*.log' }
   }
   if ((Get-Date) -ge $deadline) { throw "not ready after $ReadyTimeoutSec s" }
-  Write-Log "ready: STT $Model on $ListenAddress`:$Port (pids $((Get-ServerProcess | ForEach-Object { $_.ProcessId }) -join ',')). Stop: scripts\stt\start.ps1 -Stop"
+  Write-Log "ready: STT $Model on $ListenAddress`:$Port (pids $((Get-ServerProcess | ForEach-Object { $_.ProcessId }) -join ',')). Stop: scripts\voice\stt\start.ps1 -Stop"
 }
 
 function Invoke-Main {
@@ -83,9 +83,9 @@ function Invoke-Main {
   $server = Join-Path $PSScriptRoot 'server.py'
   $modelDir = Join-Path $Stt "models\$Model"
   foreach ($f in $py, $server, (Join-Path $modelDir 'model.bin')) {
-    if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (run scripts\stt\install.ps1 -Model $Model)" }
+    if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (run scripts\voice\stt\install.ps1 -Model $Model)" }
   }
-  if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) { Complete-Run 1 "port $Port is already in use (running? scripts\stt\start.ps1 -Stop)" }
+  if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) { Complete-Run 1 "port $Port is already in use (running? scripts\voice\stt\start.ps1 -Stop)" }
   Write-Log "Start STT $Model on $ListenAddress`:$Port ($(if ($DryRun) { 'dry run' } elseif ($Background) { 'background' } else { 'foreground' }))"
   if ($Background) { Start-Hidden; return }
   $argList = @('-I', $server, '--model-dir', $modelDir, '--host', $ListenAddress, '--port', "$Port",

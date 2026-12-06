@@ -28,9 +28,11 @@ Measured S1 numbers: see `docs/DECISIONS.md` (2026-12-06 entry).
 From devpc (repo root), copy scripts to the box:
 
 ```
-scp -r scripts/host scripts/serving scripts/network scripts/stt scripts/tts scripts/service scripts/health user@192.0.2.10:C:/local-llm/scripts/
+scp -r scripts/host scripts/serving scripts/network scripts/voice scripts/service scripts/health user@192.0.2.10:C:/local-llm/scripts/
 ```
 
+
+**Regroup deploy (S4, `scripts/{stt,tts,voices,livekit}` moved to `scripts/voice/`).** The box still has the old `C:\local-llm\scripts\{stt,tts,voices,livekit}` (left untouched = rollback). Order: (1) `scp -r scripts/voice scripts/service scripts/benchmark ...:C:/local-llm/scripts/` (new tree beside the old one); (2) on the box `scripts\service\install.ps1 -DryRun`, then without it (re-registers stt/tts/llm/livekit; `run.ps1` now points at `scripts\voice\{stt,tts}\start.ps1`); (3) check `scripts\health\check.ps1`; (4) once happy, delete the old `scripts\{stt,tts,voices,livekit}` dirs on the box. Rollback: re-run the old `service\install.ps1` from the previous commit.
 On the box (`ssh ...` then), each script takes `-DryRun` and ends `OK` / `FAILED (exit N)`; logs in `C:\local-llm\logs\`:
 
 ```
@@ -129,11 +131,11 @@ Voice is no worse (both medians better; the spread is Wi-Fi and keep-warm timing
   - `ws://192.0.2.10:8081/`: WhisperLive protocol. First a JSON text frame (may be `{}`; defaults `use_vad=true`, `language=en`, `same_output_threshold=3`), then binary 16 kHz mono PCM s16le frames; `b"END_OF_AUDIO"` flushes the final. Replies `{"segments":[{start,end,text,completed}]}`: `completed=false` = revisable partial, `true` = final.
   - `POST /v1/audio/transcriptions`: OpenAI-compatible, multipart `file` = 16 kHz mono WAV. The `model` field is ignored (one resident model).
   - `GET /health`: 200 when the model is loaded, 503 while loading.
-- Stack: WhisperLive 0.11.0 + faster-whisper 1.2.0 (CTranslate2 4.9.2, CUDA float16), model `large-v3-turbo`; one model shared by websocket and REST. `scripts/stt/server.py` only bridges the two upstream servers onto one port.
+- Stack: WhisperLive 0.11.0 + faster-whisper 1.2.0 (CTranslate2 4.9.2, CUDA float16), model `large-v3-turbo`; one model shared by websocket and REST. `scripts/voice/stt/server.py` only bridges the two upstream servers onto one port.
 - Files: everything under `C:\local-llm\stt\` (uv in `bin\`, CPython 3.12 in `python\`, `venv\`, models in `models\<name>\`, caches in `cache\`/`hf\`, `tmp\`, logs in `stt\logs\`).
-- Install: `scripts\stt\install.ps1 [-DryRun]` (models small, distil-large-v3, large-v3-turbo). Firewall: `scripts\network\stt-rule.ps1 [-DryRun]`.
-- Start: `scripts\stt\start.ps1` (foreground) or `-Background` (hidden, survives SSH, waits for /health). Stop: `scripts\stt\start.ps1 -Stop`. Other model: `-Model small`.
-- Probe from devpc (Node 22 + ffmpeg): `node scripts/stt/probe.mjs --audio <input file> --start <s> --dur <s> --flush`.
+- Install: `scripts\voice\stt\install.ps1 [-DryRun]` (models small, distil-large-v3, large-v3-turbo). Firewall: `scripts\network\stt-rule.ps1 [-DryRun]`.
+- Start: `scripts\voice\stt\start.ps1` (foreground) or `-Background` (hidden, survives SSH, waits for /health). Stop: `scripts\voice\stt\start.ps1 -Stop`. Other model: `-Model small`.
+- Probe from devpc (Node 22 + ffmpeg): `node scripts/voice/stt/probe.mjs --audio <input file> --start <s> --dur <s> --flush`.
 - Measured 2026-12-06 (turbo, LLM not running): STT VRAM ~1.95 GB (nvidia-smi total 479 -> 2430 MiB); first partial ~1.2 s after audio starts; final after END_OF_AUDIO median ~0.24 s (0.15-0.97); final from silence alone median ~1.0 s (0.53-3.5); REST real-time factor 0.023 on 58 s, ~0.6 s wall for 5-7 s clips.
 - Outside the root (Windows-managed): the firewall rule; registry key `HKCU\Software\Python\Astral\CPython3.12.16` written by the first `uv python install` (later runs pass `--no-registry`).
 
@@ -142,13 +144,13 @@ Voice is no worse (both medians better; the spread is Wi-Fi and keep-warm timing
 - URL: `http://192.0.2.10:8082` (LAN only: firewall rule "local-llm TTS TCP 8082", `scripts/network/tts-rule.ps1`; tailnet via the existing "local-llm tailnet" rule).
   - `POST /v1/audio/speech` `{"model": any, "input": text, "voice": "skippy", "response_format": "pcm"}`: chunked raw PCM s16le mono; the rate is in the `X-Sample-Rate` response header (24000 for both engines, no resampling). A client disconnect stops synthesis. Only `pcm` is accepted.
   - `GET /health`: 200 `{engine, voices, sample_rate}` when loaded and warmed up, 503 while loading.
-- Engines (one resident at a time, `-Engine`): **xtts** = XTTS-v2 via coqui-tts 0.28.0 (default, running); **f5** = F5-TTS v1 Base 1.2.0 (challenger). `scripts/tts/server.py` only loads the engine, prepares voices and streams; synthesis is the upstream streaming code (`engines/<name>.py`).
+- Engines (one resident at a time, `-Engine`): **xtts** = XTTS-v2 via coqui-tts 0.28.0 (default, running); **f5** = F5-TTS v1 Base 1.2.0 (challenger). `scripts/voice/tts/server.py` only loads the engine, prepares voices and streams; synthesis is the upstream streaming code (`engines/<name>.py`).
 - Licenses (personal use only, both non-commercial): XTTS-v2 weights = Coqui Public Model License 1.0.0 (non-commercial; code MPL-2.0); F5-TTS v1 Base weights = CC-BY-NC-4.0 (code MIT), Vocos vocoder MIT.
 - Voices: `C:\local-llm\voices\<id>\ref.wav` (mono clip, 6-20 s of one speaker) + `ref.txt` (its exact transcript; F5 needs it). `voice` in the request = the folder name. Restart the service after changing a clip. Audio is never committed.
 - Files: everything under `C:\local-llm\tts\` (uv in `bin\`, CPython 3.12 in `python\`, one venv per engine `venv-xtts\` / `venv-f5\`, models in `models\{XTTS-v2,F5-TTS,vocos-mel-24khz}\`, caches in `cache\`/`hf\`, `tmp\`, logs in `logs\`, sample WAVs in `samples\`).
-- Install: `scripts\tts\install.ps1 [-Engine xtts,f5] [-DryRun]`. Firewall: `scripts\network\tts-rule.ps1 [-DryRun]`.
-- Start: `scripts\tts\start.ps1 [-Engine xtts|f5]` (foreground) or `-Background` (hidden, survives SSH, waits for /health). Stop: `scripts\tts\start.ps1 -Stop`.
-- Probe from devpc (Node 22 + ffmpeg): `node scripts/tts/probe.mjs --out .tmp/tts-probe --stt http://192.0.2.10:8081 [--runs 3] [--cancel-after-first]` (first-chunk latency, WAVs, STT round-trip word error rate).
+- Install: `scripts\voice\tts\install.ps1 [-Engine xtts,f5] [-DryRun]`. Firewall: `scripts\network\tts-rule.ps1 [-DryRun]`.
+- Start: `scripts\voice\tts\start.ps1 [-Engine xtts|f5]` (foreground) or `-Background` (hidden, survives SSH, waits for /health). Stop: `scripts\voice\tts\start.ps1 -Stop`.
+- Probe from devpc (Node 22 + ffmpeg): `node scripts/voice/tts/probe.mjs --out .tmp/tts-probe --stt http://192.0.2.10:8081 [--runs 3] [--cancel-after-first]` (first-chunk latency, WAVs, STT round-trip word error rate).
 - Measured 2026-12-06 from devpc (Wi-Fi box, STT warm, LLM not running), temporary 12 s Skippy voice reference, 3 sentences (18/77/174 chars) x 3 runs:
 
   | Engine | First PCM chunk, warm | First request after idle (>= ~20 s) | Real-time factor (long) | STT round-trip WER | VRAM (total, STT ~2.4 GB incl. desktop) | Launch -> /health 200 |
@@ -161,7 +163,7 @@ Voice is no worse (both medians better; the spread is Wi-Fi and keep-warm timing
 
 ### Skippy reference pick (S2, 2026-12-06)
 
-`scripts/voices/pick-ref.ps1` (devpc, `-DryRun`) installs each candidate as `voices\skippy\ref.wav`, restarts the TTS service, runs `probe.mjs` (3 sentences x 3 runs, STT round trip), then scores on the box with `score_refs.py`: **similarity = cosine of XTTS-v2 speaker-encoder embeddings (same method as S1c), each output (>= 3 s) vs the mean over the 26-clip comparison set minus the candidate's own clip**. Clip checks: STT transcript vs manifest (all 0 WER), set consistency, pause floor (5th-percentile 20 ms level, <= -40 dBFS). Rank: similarity (0.01 bands), 10-20 s first, WER, first audio.
+`scripts/voice/voices/pick-ref.ps1` (devpc, `-DryRun`) installs each candidate as `voices\skippy\ref.wav`, restarts the TTS service, runs `probe.mjs` (3 sentences x 3 runs, STT round trip), then scores on the box with `score_refs.py`: **similarity = cosine of XTTS-v2 speaker-encoder embeddings (same method as S1c), each output (>= 3 s) vs the mean over the 26-clip comparison set minus the candidate's own clip**. Clip checks: STT transcript vs manifest (all 0 WER), set consistency, pause floor (5th-percentile 20 ms level, <= -40 dBFS). Rank: similarity (0.01 bands), 10-20 s first, WER, first audio.
 
 | Rank | Clip | s | Output sim | Output WER | First audio median / max ms | Clip set sim | Pause floor dB |
 |---|---|---|---|---|---|---|---|
@@ -175,7 +177,7 @@ Winner = the existing temporary clip, so the installed reference is unchanged (a
 
 ### TTS first audio after idle (S2, 2026-12-06)
 
-Target (ElevenLabs parity): first audio < ~500 ms after any idle gap. `node scripts/tts/probe.mjs --runs 3 --gaps 20,60,300` from devpc (Wi-Fi box, STT + LLM services up, idle), 77-char sentence; per cell the 3 runs (ms). "Server" = the TTS log line `first chunk N ms after request (N ms waiting for the GPU lock)`, i.e. compute only; client minus server = network.
+Target (ElevenLabs parity): first audio < ~500 ms after any idle gap. `node scripts/voice/tts/probe.mjs --runs 3 --gaps 20,60,300` from devpc (Wi-Fi box, STT + LLM services up, idle), 77-char sentence; per cell the 3 runs (ms). "Server" = the TTS log line `first chunk N ms after request (N ms waiting for the GPU lock)`, i.e. compute only; client minus server = network.
 
 | Config | Client gap 20 s | 60 s | 300 s | Client median / max | Server gap 20 s | 60 s | 300 s |
 |---|---|---|---|---|---|---|---|
@@ -186,7 +188,7 @@ Target (ElevenLabs parity): first audio < ~500 ms after any idle gap. `node scri
 - Compute after idle is now 156-391 ms (warm ~170). Every client sample over 500 ms was Wi-Fi: 570 = 219 server + ~350 network, 601 = 313 + ~290, 670 = 421 + ~250. The 20 s gap is the slowest cell in every config (cause not found).
 - The idle cost is GPU clocks: the RTX 4080 drops to 210 MHz (P8) within ~1 s of idle, so even a 5 s keep-warm finds it cold. `nvidia-smi -lgc 1500,3165` keeps the floor at 1500 MHz (boost unchanged); idle draw ~25 W -> ~45-50 W.
 - A keep-warm can hold the GPU lock when a real request arrives (seen once: 156 ms waiting).
-- Persistence: keep-warm via `run.ps1` (`KeepWarmS = 5; KeepWarmFull`). The clock lock needs admin (LocalService gets "does not have permission") and resets on reboot, so `scripts\service\gpu-clock.ps1` (admin, `-DryRun`) applies it and registers the startup task `local-llm-gpu-clock` (SYSTEM, runs `nvidia-smi -lgc 1500,3165`). Undo: `gpu-clock.ps1 -Undo` (`nvidia-smi -rgc` + removes the task). No driver-global setting (power mode, NVIDIA "prefer maximum performance") was changed. Pre-S2 TTS scripts kept on the box as `scripts\tts\*.pre-s2`.
+- Persistence: keep-warm via `run.ps1` (`KeepWarmS = 5; KeepWarmFull`). The clock lock needs admin (LocalService gets "does not have permission") and resets on reboot, so `scripts\service\gpu-clock.ps1` (admin, `-DryRun`) applies it and registers the startup task `local-llm-gpu-clock` (SYSTEM, runs `nvidia-smi -lgc 1500,3165`). Undo: `gpu-clock.ps1 -Undo` (`nvidia-smi -rgc` + removes the task). No driver-global setting (power mode, NVIDIA "prefer maximum performance") was changed. Pre-S2 TTS scripts kept on the box as `scripts\voice\tts\*.pre-s2`.
 
 ### Combined benchmark: voice during coding (S2, 2026-12-06)
 
@@ -250,10 +252,10 @@ Restart-Service local-llm-tts      # e.g. after changing a voice clip; Stop-Serv
 - **Config:** `C:\local-llm\livekit\livekit.yaml` (no secret; aligned with Command Deck's `src/voice-service/deploy/livekit.yaml`): `use_external_ip: false`, `node_ip: 192.0.2.10`, `room.auto_create: true`, `empty_timeout: 60`, log level info. Logs: `C:\local-llm\livekit\logs\local-llm-livekit.{out,err,wrapper}.log` (rolled at 10 MB, 5 kept).
 - **Secrets:** `C:\local-llm\config\secrets\livekit.env` only (never in git, never on devpc). Folder ACL: SYSTEM + Administrators full, LocalService read, inheritance removed (no Authenticated Users). Lines: `LIVEKIT_API_KEY=` (key name `gpubox`), `LIVEKIT_API_SECRET=` (32 random bytes, hex), `LIVEKIT_KEYS=` (`<key>: <secret>`, what livekit-server reads). `run.ps1 -Service livekit` sets `LIVEKIT_KEYS` in the server's environment from this file; `install.ps1` generates the file only when it is missing (rerunning keeps the pair).
 - **How Command Deck reads the pair:** over ssh as admin, into its process environment, never to disk on devpc, e.g. `ssh user@192.0.2.10 "Get-Content C:\local-llm\config\secrets\livekit.env"` and take `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`. CD's own `scripts\voice\local\check-livekit.ps1 -Apply` needs the file on disk, so run it on the box (it passed 3/3 there on 2026-12-06).
-- **Install / rollback** (on the box, any directory, `-DryRun` first; copy `scripts/livekit`, `scripts/service`, `scripts/network`, `scripts/health` to `C:\local-llm\scripts\` first):
+- **Install / rollback** (on the box, any directory, `-DryRun` first; copy `scripts/voice`, `scripts/service`, `scripts/network`, `scripts/health` to `C:\local-llm\scripts\` first):
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\livekit\install.ps1          # binary, secrets, yaml, firewall, service (others untouched)
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\voice\livekit\install.ps1          # binary, secrets, yaml, firewall, service (others untouched)
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\uninstall.ps1 -Service livekit   # rollback: stop + delete the service
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\livekit-rule.ps1 -Remove        # rollback: delete the two firewall rules
 ```
@@ -298,7 +300,7 @@ Installed and smoke-tested only; no real training has been run. Everything is un
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\train\install-unsloth.ps1          # -Smoke: 1-step QLoRA
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\train\install-tts-ft.ps1           # -Engine xtts|f5, -Smoke: few-step runs on 4 clips
 ```
-**Dataset** (from devpc, any directory; needs `scripts\voices\prepare-clips.ps1`'s `.tmp\voices`): `powershell -File scripts\train\prepare-dataset.ps1` builds `.tmp\train-data\skippy` and replaces `C:\local-llm\train\data\skippy` on the box: `wavs\` (24 kHz mono), `metadata.csv` (LJSpeech), `metadata_train.csv` / `metadata_eval.csv` (Coqui recipe), `metadata_f5.csv` (F5 `prepare_csv_wavs` input, absolute box paths), `dataset.json`. 2026-12-06 build: **95 clips, 18.1 min** (22 manifest ft clips + 73 new 2-15 s segments transcribed by the box STT), 92 train / 3 eval. STT-vs-manifest agreement on the 22 ft clips: WER 0.0 on all 22 (the manifest transcripts came from the same STT, so this shows the transcripts are reproducible, not that they are correct).
+**Dataset** (from devpc, any directory; needs `scripts\voice\voices\prepare-clips.ps1`'s `.tmp\voices`): `powershell -File scripts\train\prepare-dataset.ps1` builds `.tmp\train-data\skippy` and replaces `C:\local-llm\train\data\skippy` on the box: `wavs\` (24 kHz mono), `metadata.csv` (LJSpeech), `metadata_train.csv` / `metadata_eval.csv` (Coqui recipe), `metadata_f5.csv` (F5 `prepare_csv_wavs` input, absolute box paths), `dataset.json`. 2026-12-06 build: **95 clips, 18.1 min** (22 manifest ft clips + 73 new 2-15 s segments transcribed by the box STT), 92 train / 3 eval. STT-vs-manifest agreement on the 22 ft clips: WER 0.0 on all 22 (the manifest transcripts came from the same STT, so this shows the transcripts are reproducible, not that they are correct).
 
 **Smoke results 2026-12-06** (GPU freed by stopping only `local-llm-llm`, twice: 05:34:26-05:35:52 and 05:36:58-05:37:45 CT):
 - **Unsloth QLoRA:** 1 step on the 20-example MADE-UP toy set (tooling test only), Qwen3-1.7B bnb-4bit, LoRA r16: loss 7.212, peak VRAM 1.6 GiB reserved, ~2.3 s training, ~15 s total; adapter in `train\runs\smoke-llm\`. Re-run 05:40-05:41 CT: `install-unsloth.ps1 -Smoke` passed 3 of 3 times (once with `-X faulthandler`) with `local-llm-llm` still running (1.6 GiB fits in the ~2.7 GB left free). The two earlier access violations did not reproduce; see GOTCHAS.

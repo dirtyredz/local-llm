@@ -46,8 +46,8 @@ function Invoke-Main {
   }
   if (-not $StartManual) { Write-Log 'services removed; nothing started (use -StartManual for the hidden manual launch)'; return }
   $manual = @(
-    @('scripts\stt\start.ps1', @{}),
-    @('scripts\tts\start.ps1', @{}),
+    @('scripts\voice\stt\start.ps1', @{}),
+    @('scripts\voice\tts\start.ps1', @{}),
     @('scripts\serving\start.ps1', @{ ListenAddress = '0.0.0.0' })
   )
   foreach ($m in $manual) {

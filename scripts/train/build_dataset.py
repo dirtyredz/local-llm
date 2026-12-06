@@ -1,7 +1,7 @@
 """Build the Skippy voice fine-tune set (runs on devpc, called by prepare-dataset.ps1).
 
 usage: python build_dataset.py <voices_dir> <out_dir> <stt_url> <box_data_dir> [--no-segment] [--min 2] [--max 15]
-<voices_dir> is scripts/voices/prepare-clips.ps1's output (manifest.json, clips/, wav/skippy_{16,24}k.wav).
+<voices_dir> is scripts/voice/voices/prepare-clips.ps1's output (manifest.json, clips/, wav/skippy_{16,24}k.wav).
 1. The manifest's fine-tune clips (ft_*), kept with their manifest transcripts; each is re-transcribed by
    the box STT for an agreement check (word error rate of STT now vs manifest).
 2. Unless --no-segment: the rest of the input (minus the ft and reference clips and the first/last

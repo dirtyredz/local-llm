@@ -5,8 +5,8 @@
   All three services resident. Simple loop, -Runs each:
     1. warm all three, then total GPU memory (nvidia-smi over ssh);
     2. LLM alone: one coding request (a real repo file + review prompt, max_tokens -MaxTokens), tok/s;
-    3. voice idle: TTS first audio (scripts\tts\probe.mjs, one sentence) and STT final latency after
-       END_OF_AUDIO over the websocket plus REST wall time (scripts\stt\probe.mjs, one test WAV);
+    3. voice idle: TTS first audio (scripts\voice\tts\probe.mjs, one sentence) and STT final latency after
+       END_OF_AUDIO over the websocket plus REST wall time (scripts\voice\stt\probe.mjs, one test WAV);
     4. voice under load: the same voice probes started once the LLM is generating, and that run's tok/s.
   Writes <repo>\.tmp\benchmark\<stamp>\{results.jsonl,summary.md}. Bars (plan Amendment 3): TTS first
   audio < ~500 ms, STT final after END_OF_AUDIO < ~0.5 s. -DryRun prints the plan only.
@@ -37,9 +37,9 @@ function Get-Vram {
   try { (& ssh -i $Key -o LogLevel=ERROR $Box 'nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits' 2>&1 | Select-Object -Last 1) } finally { $ErrorActionPreference = $prev }
 }
 function Measure-Voice([string]$Out, [string]$Tag) {
-  $t = Invoke-Node @((Join-Path $scripts 'tts\probe.mjs'), '--url', $tts, '--runs', '1', '--text', $Text, '--out', $Out, '--tag', $Tag)
+  $t = Invoke-Node @((Join-Path $scripts 'voice\tts\probe.mjs'), '--url', $tts, '--runs', '1', '--text', $Text, '--out', $Out, '--tag', $Tag)
   $tr = $t | Where-Object { $_ -like '{"run"*' } | ConvertFrom-Json
-  $s = Invoke-Node @((Join-Path $scripts 'stt\probe.mjs'), '--url', $stt, '--audio', $Clip, '--start', '0', '--dur', "$script:ClipDur", '--no-ws', '--flush')
+  $s = Invoke-Node @((Join-Path $scripts 'voice\stt\probe.mjs'), '--url', $stt, '--audio', $Clip, '--start', '0', '--dur', "$script:ClipDur", '--no-ws', '--flush')
   $sr = (($s | Where-Object { $_ -like 'SUMMARY *' }) -replace '^SUMMARY ', '') | ConvertFrom-Json
   [ordered]@{ tts_first_ms = $tr.first_ms; tts_total_ms = $tr.total_ms; stt_final_after_eoa_s = $sr.wsFlush.finalLatencyS
     stt_rest_wall_s = $sr.rest.wallS; stt_text = $sr.rest.text }

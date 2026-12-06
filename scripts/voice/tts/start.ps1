@@ -12,7 +12,7 @@
   console and tts\logs\tts-start-<stamp>.log.
   -Background: relaunches this script in foreground mode as a hidden, session-independent process
   (WMI Win32_Process.Create, survives the SSH session), waits for /health 200, and ends.
-  -Stop: stops a running server (python processes running scripts\tts\server.py).
+  -Stop: stops a running server (python processes running scripts\voice\tts\server.py).
   Exit codes: 0 ok, 1 prerequisite missing, 2 failed.
 
 .PARAMETER Engine
@@ -40,7 +40,7 @@ $Tts = Join-Path $Root 'tts'
 $Voices = Join-Path $Root 'voices'
 
 function Get-ServerProcess {
-  @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like '*scripts\tts\server.py*' })
+  @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -like '*scripts\voice\tts\server.py*' })
 }
 
 function Set-TtsEnvironment {
@@ -72,7 +72,7 @@ function Start-Hidden {
     if (-not (Get-Process -Id $r.ProcessId -ErrorAction SilentlyContinue)) { throw 'server exited during load; see the newest tts\logs\tts-start-*.log' }
   }
   if ((Get-Date) -ge $deadline) { throw "not ready after $ReadyTimeoutSec s" }
-  Write-Log "ready: TTS $Engine on $ListenAddress`:$Port (pids $((Get-ServerProcess | ForEach-Object { $_.ProcessId }) -join ',')). Stop: scripts\tts\start.ps1 -Stop"
+  Write-Log "ready: TTS $Engine on $ListenAddress`:$Port (pids $((Get-ServerProcess | ForEach-Object { $_.ProcessId }) -join ',')). Stop: scripts\voice\tts\start.ps1 -Stop"
 }
 
 function Invoke-Main {
@@ -85,10 +85,10 @@ function Invoke-Main {
   $py = Join-Path $Tts "venv-$Engine\Scripts\python.exe"
   $server = Join-Path $PSScriptRoot 'server.py'
   foreach ($f in $py, $server, (Join-Path $PSScriptRoot "engines\$Engine.py"), (Join-Path $Tts 'models')) {
-    if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (run scripts\tts\install.ps1 -Engine $Engine)" }
+    if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (run scripts\voice\tts\install.ps1 -Engine $Engine)" }
   }
   if (-not (Get-ChildItem -LiteralPath $Voices -Filter ref.wav -Recurse -ErrorAction SilentlyContinue)) { Complete-Run 1 "no voice under $Voices (expected <id>\ref.wav + ref.txt)" }
-  if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) { Complete-Run 1 "port $Port is already in use (running? scripts\tts\start.ps1 -Stop)" }
+  if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) { Complete-Run 1 "port $Port is already in use (running? scripts\voice\tts\start.ps1 -Stop)" }
   Write-Log "Start TTS $Engine on $ListenAddress`:$Port ($(if ($DryRun) { 'dry run' } elseif ($Background) { 'background' } else { 'foreground' }))"
   if ($Background) { Start-Hidden; return }
   $argList = @('-I', $server, '--engine', $Engine, '--model-dir', (Join-Path $Tts 'models'), '--voices-dir', $Voices,

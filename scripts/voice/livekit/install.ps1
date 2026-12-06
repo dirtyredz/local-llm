@@ -84,7 +84,7 @@ function Install-Secrets {
 
 function Get-Yaml {
   @"
-# LiveKit server for local voice (written by scripts\livekit\install.ps1; no secret here:
+# LiveKit server for local voice (written by scripts\voice\livekit\install.ps1; no secret here:
 # scripts\service\run.ps1 sets LIVEKIT_KEYS from $Root\config\secrets\livekit.env).
 port: 7880
 rtc:

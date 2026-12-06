@@ -5,7 +5,7 @@
 .DESCRIPTION
   Runs ON the box, from any directory. Fetches a pinned uv (SHA-256 checked) into tts\bin, lets it
   install a managed CPython 3.12 into tts\python and one venv per engine (tts\venv-<engine>, so the
-  engines' torch/transformers pins never collide), installs scripts\tts\requirements-<engine>.txt
+  engines' torch/transformers pins never collide), installs scripts\voice\tts\requirements-<engine>.txt
   with CUDA 12.6 torch wheels, then downloads the engine's model files from Hugging Face into
   tts\models\<repo-name>. Every cache uv, pip, Hugging Face, torch or Python could use (UV_CACHE_DIR,
   HF_HOME, TORCH_HOME, TEMP/TMP, XDG dirs) is pointed inside tts\ first. Finishes with
@@ -93,7 +93,7 @@ function Invoke-Main {
   if (-not (Test-Path -LiteralPath $Root)) { Complete-Run 1 "$Root missing (run scripts\host\prepare.ps1 first)" }
   foreach ($t in 'curl.exe', 'tar.exe') { if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { Complete-Run 1 "$t not found" } }
   $need = @((Join-Path $PSScriptRoot 'server.py')) + @($Engine | ForEach-Object { Join-Path $PSScriptRoot "requirements-$_.txt"; Join-Path $PSScriptRoot "engines\$_.py" })
-  foreach ($f in $need) { if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (copy the whole scripts\tts folder)" } }
+  foreach ($f in $need) { if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (copy the whole scripts\voice\tts folder)" } }
   Write-Log ('disk C: free {0:N1} GB' -f ((Get-PSDrive C).Free / 1GB))
   if ($DryRun) {
     Write-Log "DRY RUN: would create $Tts\{bin,downloads,python,cache,hf,models,tmp,logs,samples} and point TEMP/UV_CACHE_DIR/HF_HOME/TORCH_HOME there"

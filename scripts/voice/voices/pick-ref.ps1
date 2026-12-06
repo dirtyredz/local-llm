@@ -6,8 +6,8 @@
   S1c temporary clip, .tmp\tts-ref\temp_ref.wav + ref.txt). For each candidate:
     1. clip check: STT transcript of the clip vs its manifest transcript (word error rate);
     2. install it as C:\local-llm\voices\skippy\ref.wav + ref.txt, Restart-Service local-llm-tts, wait /health;
-    3. scripts\tts\probe.mjs: 3 fixed sentences x -Runs, first-audio latency + STT round-trip WER.
-  Then scores every clip and output on the box (scripts\voices\score_refs.py: XTTS speaker-encoder
+    3. scripts\voice\tts\probe.mjs: 3 fixed sentences x -Runs, first-audio latency + STT round-trip WER.
+  Then scores every clip and output on the box (scripts\voice\voices\score_refs.py: XTTS speaker-encoder
   cosine vs the comparison set, clip gap level) and ranks: similarity (outputs >= 3 s; candidates within
   -SimBand of the best tie), then 10-20 s clips first, then WER, then median first audio. Candidates
   whose clip fails the single-speaker/no-music check (clip WER > 0.2, pause floor > -40 dBFS, or clip set
@@ -76,9 +76,9 @@ try {
   $stage = Join-Path $work 'clips'; New-Item -ItemType Directory -Force $stage, (Join-Path $work 'out') | Out-Null
   Get-ChildItem (Join-Path $work 'out') -File -ErrorAction SilentlyContinue | Remove-Item
   foreach ($k in $all.Keys) { Copy-Item $all[$k].clip (Join-Path $stage "$k.wav") -Force }
-  Invoke-Box "New-Item -ItemType Directory -Force $BoxRoot\tts\refpick\clips,$BoxRoot\tts\refpick\out,$BoxRoot\tts\samples\refpick,$BoxRoot\scripts\voices | Out-Null; Remove-Item $BoxRoot\tts\refpick\out\* -ErrorAction SilentlyContinue; `$d='$BoxRoot\voices\skippy'; if (-not (Test-Path `$d\ref-temp.wav)) { Copy-Item `$d\ref.wav `$d\ref-temp.wav; Copy-Item `$d\ref.txt `$d\ref-temp.txt }" | Out-Null
+  Invoke-Box "New-Item -ItemType Directory -Force $BoxRoot\tts\refpick\clips,$BoxRoot\tts\refpick\out,$BoxRoot\tts\samples\refpick,$BoxRoot\scripts\voice\voices | Out-Null; Remove-Item $BoxRoot\tts\refpick\out\* -ErrorAction SilentlyContinue; `$d='$BoxRoot\voices\skippy'; if (-not (Test-Path `$d\ref-temp.wav)) { Copy-Item `$d\ref.wav `$d\ref-temp.wav; Copy-Item `$d\ref.txt `$d\ref-temp.txt }" | Out-Null
   Send-Box @(Get-ChildItem $stage -Filter *.wav | ForEach-Object FullName) "$BoxRoot\tts\refpick\clips\"
-  Send-Box @(Join-Path $PSScriptRoot 'score_refs.py') "$BoxRoot\scripts\voices\score_refs.py"
+  Send-Box @(Join-Path $PSScriptRoot 'score_refs.py') "$BoxRoot\scripts\voice\voices\score_refs.py"
 
   $rows = [ordered]@{}
   foreach ($c in $Candidates) {
@@ -102,7 +102,7 @@ try {
   }
 
   Send-Box @(Get-ChildItem (Join-Path $work 'out') -Filter *.wav | Where-Object Name -notlike '*.16k.wav' | ForEach-Object FullName) "$BoxRoot\tts\refpick\out\"
-  Invoke-Box "& $BoxRoot\tts\venv-xtts\Scripts\python.exe -I $BoxRoot\scripts\voices\score_refs.py --model-dir $BoxRoot\tts\models\XTTS-v2 --clips $BoxRoot\tts\refpick\clips --outputs $BoxRoot\tts\refpick\out --json $BoxRoot\tts\refpick\scores.json 2>&1 | Out-Null; Get-Content -Raw $BoxRoot\tts\refpick\scores.json" | Out-Null
+  Invoke-Box "& $BoxRoot\tts\venv-xtts\Scripts\python.exe -I $BoxRoot\scripts\voice\voices\score_refs.py --model-dir $BoxRoot\tts\models\XTTS-v2 --clips $BoxRoot\tts\refpick\clips --outputs $BoxRoot\tts\refpick\out --json $BoxRoot\tts\refpick\scores.json 2>&1 | Out-Null; Get-Content -Raw $BoxRoot\tts\refpick\scores.json" | Out-Null
   $scores = (Invoke-Box "Get-Content -Raw $BoxRoot\tts\refpick\scores.json") -join "`n" | ConvertFrom-Json
   $setMedian = Get-Median ($scores.clips.PSObject.Properties | ForEach-Object { $_.Value.set_sim })
   foreach ($c in $Candidates) {

@@ -74,7 +74,7 @@ function Copy-BaseModel([string]$From, [string]$To, [string[]]$Files) {
   foreach ($f in $Files) {
     if (Test-Path -LiteralPath (Join-Path $To $f)) { continue }
     $src = Join-Path $From $f
-    if (-not (Test-Path -LiteralPath $src)) { throw "base model file missing: $src (run scripts\tts\install.ps1 first)" }
+    if (-not (Test-Path -LiteralPath $src)) { throw "base model file missing: $src (run scripts\voice\tts\install.ps1 first)" }
     Copy-Item -LiteralPath $src -Destination $To
   }
   Write-Log "base model ready: $To"
