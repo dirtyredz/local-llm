@@ -28,7 +28,7 @@ param(
   [string]$Model = 'large-v3-turbo',
   [int]$Port = 8081,
   [string]$ListenAddress = '0.0.0.0',
-  [int]$SameOutputThreshold = 10,
+  [int]$SameOutputThreshold = 3,
   [switch]$Background,
   [switch]$Stop,
   [int]$ReadyTimeoutSec = 180,

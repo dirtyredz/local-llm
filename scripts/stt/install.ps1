@@ -76,7 +76,7 @@ function Invoke-Main {
     foreach ($m in $Model) { Write-Log "DRY RUN: would download faster-whisper model '$m' -> $Stt\models\$m$(if (Test-Path (Join-Path $Stt "models\$m\model.bin")) { ' (already present)' })" }
     return
   }
-  if ((Invoke-Native $uv @('python', 'install', $PythonVersion, '--no-bin')) -ne 0) { throw 'uv python install failed' }
+  if ((Invoke-Native $uv @('python', 'install', $PythonVersion, '--no-bin', '--no-registry')) -ne 0) { throw 'uv python install failed' }
   if (-not (Test-Path -LiteralPath $py)) {
     if ((Invoke-Native $uv @('venv', '--python', $PythonVersion, $venv)) -ne 0) { throw 'uv venv failed' }
   }

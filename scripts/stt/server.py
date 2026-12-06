@@ -177,7 +177,7 @@ def main():
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8081)
     p.add_argument("--language", default="en", help="default when the client sends none")
-    p.add_argument("--same-output-threshold", type=int, default=10,
+    p.add_argument("--same-output-threshold", type=int, default=3,
                    help="WhisperLive: repeats of an unchanged partial before it is made final")
     p.add_argument("--max-clients", type=int, default=4)
     p.add_argument("--max-connection-time", type=int, default=86400)
