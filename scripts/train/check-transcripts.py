@@ -12,8 +12,10 @@ Needs only faster-whisper (the STT venv). The service holds ~2.4 GB VRAM; use --
 import argparse
 import csv
 import difflib
+import glob
 import os
 import re
+import sysconfig
 
 
 def words(t):
@@ -60,6 +62,9 @@ def main():
     a = p.parse_args()
     out = a.out or a.data
     os.makedirs(out, exist_ok=True)
+    for d in glob.glob(os.path.join(sysconfig.get_paths()["purelib"], "nvidia", "*", "bin")):  # pip cuBLAS, as stt\server.py
+        os.add_dll_directory(d)
+        os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
     from faster_whisper import WhisperModel
 
     model = WhisperModel(a.model, device=a.device, compute_type="float16" if a.device == "cuda" else "int8")
