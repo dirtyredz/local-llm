@@ -13,6 +13,22 @@ import argparse, json, os, shutil, sys, time
 BASE_FILES = ("config.json", "dvae.pth", "mel_stats.pth", "model.pth", "vocab.json")
 
 
+def force_single_process_loaders():
+    """The recipe hard-codes DataLoader workers in train_gpt; on Windows they respawn endlessly after an epoch
+    (the 2026-12-06 hang). Wrap the config class it uses so both loaders run in-process (workers 0)."""
+    import TTS.demos.xtts_ft_demo.utils.gpt_train as recipe
+    original = getattr(recipe, "GPTTrainerConfig", None)
+    if original is None:
+        print("[loader-workers] GPTTrainerConfig not found in the recipe: workers NOT forced to 0", flush=True)
+        return
+
+    def config(*args, **kwargs):
+        kwargs.update(num_loader_workers=0, num_eval_loader_workers=0)
+        return original(*args, **kwargs)
+
+    recipe.GPTTrainerConfig = config
+
+
 def patch_epoch_checkpoints(t0):
     """Wrap Trainer.train_epoch: after each epoch keep a checkpoint (pruning off) and print a timing line."""
     from trainer import Trainer
@@ -59,6 +75,7 @@ def main():
     os.makedirs(files_dir, exist_ok=True)
     for f in BASE_FILES:
         if not os.path.isfile(os.path.join(files_dir, f)): shutil.copy2(os.path.join(a.base, f), files_dir)
+    force_single_process_loaders()
     t0 = time.time()
     if a.save_each_epoch:
         patch_epoch_checkpoints(t0)

@@ -11,7 +11,9 @@
        has been freed (used VRAM under -FreeBelowMiB).
     3. Runs scripts\train\xtts_ft.py with train\xtts-ft\venv on train\data\skippy -> train\runs\xtts-skippy-<stamp>\
        (a checkpoint every epoch; wall time per epoch and peak VRAM from nvidia-smi sampling every 5 s are logged).
-       Killed after -MaxMinutes (the process tree), the run is then reported FAILED but step 4 still happens.
+       The trainer process TREE is killed (run reported FAILED, step 4 still happens) when: it runs longer than
+       -TrainTimeoutMinutes (default 3 x (Epochs x 50 s + 60 s)), no new epoch line appears for -WatchdogMinutes
+       (first epoch: +1 min for the model load), or the whole train window passes -MaxMinutes.
     4. In a finally block: starts local-llm-tts, then local-llm-llm (then local-llm-voice if it was running)
        and runs scripts\health\check.ps1 -Local. Prints the downtime seconds of each service.
   Pick the checkpoint afterwards: run folder = the path printed as "run folder"; point
@@ -23,8 +25,12 @@
 .PARAMETER GradAccum
   Gradient accumulation steps. The recipe default (126) gives < 1 optimizer step per epoch on a ~90 clip set
   (batch 2 x 126 = 252 clips per update), so the default here is 4 (effective batch 8). Override deliberately.
+.PARAMETER TrainTimeoutMinutes
+  Hard limit on the trainer; 0 = 3 x (Epochs x 50 s + 60 s load).
+.PARAMETER WatchdogMinutes
+  No new [epoch-done] within this long (first epoch: +1) kills the trainer tree.
 .PARAMETER MaxMinutes
-  Hard wall-clock limit for the trainer.
+  Cap on the whole train window (services are restored afterwards regardless).
 .PARAMETER DryRun
   Print the plan; stop, split or train nothing.
 #>
@@ -33,7 +39,9 @@ param(
   [int]$Epochs = 6,
   [int]$Batch = 2,
   [int]$GradAccum = 4,
-  [int]$MaxMinutes = 120,
+  [double]$MaxMinutes = 30,
+  [double]$TrainTimeoutMinutes = 0,
+  [double]$WatchdogMinutes = 4,
   [int]$FreeBelowMiB = 4500,
   [int]$HeldOut = 8,
   [int]$KeepRuns = 2,
@@ -74,6 +82,13 @@ function Stop-GpuServices([string[]]$Names) {
   throw "GPU not freed within 90 s ($(Get-VramMiB) MiB in use, wanted < $FreeBelowMiB)"
 }
 
+function Stop-ProcessTree([int]$ProcessId) {
+  & taskkill.exe /PID $ProcessId /T /F 2>&1 | Out-Null
+  foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.ExecutablePath -like "$Train\*" })) {
+    Write-Log "kill leftover trainer python pid $($p.ProcessId)"; Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+  }
+}
+
 function Invoke-Trainer {
   $env:HF_HOME = Join-Path $Train 'hf'; $env:HF_HUB_DISABLE_TELEMETRY = '1'
   $env:TEMP = Join-Path $Train 'tmp'; $env:TMP = $env:TEMP
@@ -89,15 +104,21 @@ function Invoke-Trainer {
   $t0 = Get-Date; $peak = 0; $seen = 0; $samples = 0
   $proc = Start-Process -FilePath $Py -ArgumentList $trainArgs -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
   $null = $proc.Handle   # cache the handle, else ExitCode can read back empty
-  $timedOut = $false
+  $timedOut = $null
+  $trainLimit = if ($TrainTimeoutMinutes -gt 0) { $TrainTimeoutMinutes } else { 3 * ($Epochs * 50 + 60) / 60 }
+  $lastProgress = $t0
   while (-not $proc.HasExited) {
     Start-Sleep -Seconds 5
     $used = Get-VramMiB; if ($used -gt $peak) { $peak = $used }; $samples++
-    foreach ($l in @(Get-Content -LiteralPath $out -ErrorAction SilentlyContinue | Select-String '^\[epoch-done\]' | Select-Object -Skip $seen)) { Write-Log $l.Line; $seen++ }
-    if (((Get-Date) - $t0).TotalMinutes -ge $MaxMinutes) {
-      $timedOut = $true
-      Write-Log "TIMEOUT after $MaxMinutes min: killing trainer pid $($proc.Id) and children"
-      & taskkill.exe /PID $proc.Id /T /F | Out-Null
+    foreach ($l in @(Get-Content -LiteralPath $out -ErrorAction SilentlyContinue | Select-String '^\[epoch-done\]' | Select-Object -Skip $seen)) { Write-Log $l.Line; $seen++; $lastProgress = Get-Date }
+    $now = Get-Date
+    $stallLimit = if ($seen -eq 0) { $WatchdogMinutes + 1 } else { $WatchdogMinutes }
+    if (($now - $t0).TotalMinutes -ge $trainLimit) { $timedOut = "trainer exceeded the hard limit of {0:N1} min" -f $trainLimit }
+    elseif (($now - $lastProgress).TotalMinutes -ge $stallLimit) { $timedOut = "no new epoch line for {0:N1} min (watchdog; $seen epoch(s) done)" -f $stallLimit }
+    elseif ($now -ge $script:WindowEnd) { $timedOut = "window cap -MaxMinutes $MaxMinutes reached" }
+    if ($timedOut) {
+      Write-Log "KILL: $timedOut; killing trainer pid $($proc.Id) and its process tree"
+      Stop-ProcessTree $proc.Id
       break
     }
   }
@@ -106,7 +127,7 @@ function Invoke-Trainer {
   $secs = [int]((Get-Date) - $t0).TotalSeconds
   Write-Log "trainer finished: $secs s wall, peak VRAM (nvidia-smi, whole GPU incl. STT) $peak MiB over $samples samples; stdout $out, stderr $err"
   Get-Content -LiteralPath $out -Tail 3 -ErrorAction SilentlyContinue | ForEach-Object { Write-Log "  | $_" }
-  if ($timedOut) { throw "trainer exceeded -MaxMinutes $MaxMinutes" }
+  if ($timedOut) { throw "trainer killed: $timedOut" }
   $resultPrinted = [bool](Select-String -LiteralPath $out -Pattern '"peak_vram_gib"' -Quiet -ErrorAction SilentlyContinue)
   $ckpt = @(Get-ChildItem -LiteralPath $RunDir -Recurse -Filter '*.pth' -ErrorAction SilentlyContinue).Count -gt 0
   if ($proc.ExitCode -ne 0 -and -not ($resultPrinted -and $ckpt)) { throw "trainer exited with '$($proc.ExitCode)' (result JSON printed: $resultPrinted, checkpoints: $ckpt); see $err" }
@@ -174,9 +195,13 @@ function Invoke-Retention {
 function Invoke-Main {
   $plan = @("heldout split ($HeldOut clips) if $Data\heldout.txt is absent",
     'stop local-llm-voice (if running), local-llm-llm, local-llm-tts; wait for GPU free',
-    "train $Epochs epochs, batch $Batch, grad-accum $GradAccum -> $RunDir (max $MaxMinutes min)",
+    "train $Epochs epochs, batch $Batch, grad-accum $GradAccum -> $RunDir (hard limit $(if ($TrainTimeoutMinutes -gt 0) { $TrainTimeoutMinutes } else { [Math]::Round(3 * ($Epochs * 50 + 60) / 60, 1) }) min, watchdog $WatchdogMinutes min, window cap $MaxMinutes min)",
     "on success: keep only the best checkpoint in the run, keep the newest $KeepRuns runs of xtts-skippy-*",
     'finally: start local-llm-tts, local-llm-llm (+ voice if it ran), wait for /health, health check -Local')
+  $expectTrain = ($Epochs * 50 + 60) / 60.0
+  $expectMin = [Math]::Ceiling(1 + $expectTrain + 3)
+  $hardEnd = (Get-Date).AddMinutes($MaxMinutes + 1)
+  Write-Log ("expected window ~{0} min, hard end {1:HH:mm} (trainer cut off then; services restore + readiness wait follow, up to ~9 min more)" -f $expectMin, $hardEnd)
   if ($DryRun) { $plan | ForEach-Object { Write-Log "DRY RUN: $_" }; return }
   foreach ($f in $Py, $Ft, $Split, $Check, (Join-Path $Data 'metadata_train.csv'), (Join-Path $Base 'model.pth')) {
     if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f" }
@@ -184,7 +209,7 @@ function Invoke-Main {
   if ((Invoke-Native $Py @('-I', $Split, $Data, '--count', "$HeldOut")) -ne 0) { throw 'split-heldout.py failed' }
   $script:StopAt = @{}; $script:RestoreFailed = $false
   $wasRunning = @('local-llm-voice', 'local-llm-llm', 'local-llm-tts' | Where-Object { (Get-Service -Name $_ -ErrorAction SilentlyContinue).Status -eq 'Running' })
-  $failure = $null; $t0 = Get-Date
+  $failure = $null; $t0 = Get-Date; $script:WindowEnd = $t0.AddMinutes($MaxMinutes)
   try {
     Stop-GpuServices $wasRunning
     Invoke-Trainer
