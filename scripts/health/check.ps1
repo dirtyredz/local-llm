@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Health check for the model services (LLM 8080, STT 8081, TTS 8082) and LiveKit (7880), from devpc or the box.
+  Health check for the model services (LLM 8080, STT 8081, TTS 8082) LiveKit (7880) and the voice-service (4390), from devpc or the box.
 
 .DESCRIPTION
   Runs from any directory, on devpc or on the box. For each service: GET /health must be 200,
@@ -9,10 +9,12 @@
     STT: POST /v1/audio/transcriptions with -SttWav (16 kHz mono WAV) must return text; without a
          WAV (default: the newest *.16k.wav under the repo's .tmp\) the STT request is skipped with a note;
     TTS: one short /v1/audio/speech synthesis must return PCM bytes;
-    LiveKit: GET http://<host>:7880/ must return 200 'OK' (livekit-server's own health answer).
+    LiveKit: GET http://<host>:7880/ must return 200 'OK' (livekit-server's own health answer);
+    voice-service: GET :4390/health must return 200 {"status":"ok",...}. SKIPPED (not a failure) while the
+         service is not deployed: with -Local when local-llm-voice is not Running, remotely when nothing answers.
   -Local (on the box only) adds: service state/start mode/account, GPU memory (total and per
   process), power settings (AC sleep/hibernate/hybrid sleep = 0, hibernation unavailable, Wi-Fi
-  adapter not allowed to power off), and that each server process's executable and working
+  adapter not allowed to power off), the five services (voice: SKIPPED while Stopped/Manual), and that each server process's executable and working
   directory are under -Root.
   Changes nothing. Ends with OK / FAILED and exit code (0 all passed, 2 a check failed).
 
@@ -80,6 +82,7 @@ function Test-Remote {
     if ("$($r.Content)".Trim() -ne 'OK') { throw "HTTP $($r.StatusCode) body '$($r.Content)'" }
     "HTTP $($r.StatusCode) $($r.Content)"
   }
+  Test-Voice
   Test-Step 'TTS synthesis :8082' {
     $voice = @((Invoke-RestMethod -TimeoutSec 10 "http://$HostName`:8082/health").voices)[0]
     $json = @{ model = 'tts'; input = 'Health check.'; voice = $voice; response_format = 'pcm' } | ConvertTo-Json -Compress
@@ -88,6 +91,28 @@ function Test-Remote {
     if ($bytes -le 0) { throw 'no audio bytes' }
     "voice $voice, $bytes bytes PCM at $($r.Headers['X-Sample-Rate']) Hz"
   }
+}
+
+function Get-VoiceState {
+  if (-not $Local) { return $null }
+  $s = Get-CimInstance Win32_Service -Filter "Name='local-llm-voice'"
+  if (-not $s) { return 'not installed' }
+  return $s.State
+}
+
+function Test-Voice {
+  $state = Get-VoiceState
+  if ($state -and $state -ne 'Running') { Write-Log "SKIP voice-service :4390 (local-llm-voice $state; not deployed yet)"; return }
+  if ($DryRun) { Write-Log 'DRY RUN: would check voice /health :4390'; return }
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "http://$HostName`:4390/health" }
+  catch {
+    if (-not $state -and -not $_.Exception.Response) { Write-Log "SKIP voice-service :4390 (nothing answers: $($_.Exception.Message); not deployed, or run with -Local on the box)"; return }
+    $script:Failures++; Write-Log ("FAIL voice health :4390 ({0} ms) {1}" -f $t.ElapsedMilliseconds, $_.Exception.Message); return
+  }
+  $status = try { ($r.Content | ConvertFrom-Json).status } catch { $null }
+  if ($r.StatusCode -eq 200 -and $status -eq 'ok') { Write-Log ("PASS voice health :4390 ({0} ms) HTTP 200 {1}" -f $t.ElapsedMilliseconds, $r.Content) }
+  else { $script:Failures++; Write-Log "FAIL voice health :4390 HTTP $($r.StatusCode) body '$($r.Content)'" }
 }
 
 function Get-Cwd([int]$ProcessId) {
@@ -127,7 +152,8 @@ function Get-AcIndex([string]$Setting) {
 }
 
 function Test-Local {
-  foreach ($id in 'stt', 'tts', 'llm', 'livekit') {
+  foreach ($id in 'stt', 'tts', 'llm', 'livekit', 'voice') {
+    if ($id -eq 'voice' -and (Get-VoiceState) -ne 'Running') { Write-Log "SKIP service local-llm-voice ($(Get-VoiceState): not deployed yet)"; continue }
     Test-Step "service local-llm-$id" {
       $s = Get-CimInstance Win32_Service -Filter "Name='local-llm-$id'"
       if (-not $s) { throw 'not installed' }

@@ -6,7 +6,10 @@
   Runs ON the box under the Windows service created by scripts\service\install.ps1. For -Service
   livekit it stops a stale livekit-server, sets LIVEKIT_KEYS from config\secrets\livekit.env (so no
   secret sits in livekit\livekit.yaml) and runs bin\livekit\livekit-server.exe --config
-  livekit\livekit.yaml in the foreground. For -Service stt | tts | llm it:
+  livekit\livekit.yaml in the foreground. For -Service voice it runs voice-service\venv\Scripts\python.exe -m
+  voice_service.main serve (cwd voice-service\, VOICE_ENV_FILES = voice-service\voice.env; secrets\voice.env;
+  secrets\livekit.env) and exits 1 with a clear message while the Command Deck deploy has not put the venv there.
+  For -Service stt | tts | llm it:
     1. trims that service's per-launch logs to the newest -KeepLogs files;
     2. waits (up to -WaitSec, then starts anyway) for the previous service's /health so models load
        one after another at boot: STT (8081), then TTS (8082), then the LLM (8080);
@@ -22,7 +25,7 @@
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory)][ValidateSet('stt', 'tts', 'llm', 'livekit')][string]$Service,
+  [Parameter(Mandatory)][ValidateSet('stt', 'tts', 'llm', 'livekit', 'voice')][string]$Service,
   [int]$WaitSec = 600,
   [int]$KeepLogs = 10,
   [switch]$DryRun,
@@ -96,8 +99,24 @@ function Invoke-LiveKit {
   Complete-Run 2 "livekit-server exited with $code"
 }
 
+function Invoke-Voice {
+  $dir = Join-Path $Root 'voice-service'
+  $py = Join-Path $dir 'venv\Scripts\python.exe'
+  if (-not (Test-Path -LiteralPath $py)) { Complete-Run 1 "voice-service is not deployed: $py is missing (the Command Deck deploy script installs it, then runs Restart-Service local-llm-voice)" }
+  $envFiles = (Join-Path $dir 'voice.env'), (Join-Path $Root 'config\secrets\voice.env'), (Join-Path $Root 'config\secrets\livekit.env')
+  if ($DryRun) { Write-Log "DRY RUN: would run $py -m voice_service.main serve in $dir with VOICE_ENV_FILES=$($envFiles -join ';')"; return }
+  $env:VOICE_ENV_FILES = $envFiles -join ';'
+  $env:PYTHONUNBUFFERED = '1'
+  Set-Location -LiteralPath $dir
+  [Environment]::CurrentDirectory = $dir
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { & $py -m voice_service.main serve 2>&1 | ForEach-Object { "$_" }; $code = [int]$LASTEXITCODE } finally { $ErrorActionPreference = $prev }
+  Complete-Run 2 "voice_service exited with $code"
+}
+
 function Invoke-Main {
   if ($Service -eq 'livekit') { Invoke-LiveKit; return }
+  if ($Service -eq 'voice') { Invoke-Voice; return }
   $s = $Services[$Service]
   $startScript = Join-Path $Root $s.Script
   if (-not (Test-Path -LiteralPath $startScript)) { Complete-Run 1 "missing $startScript" }

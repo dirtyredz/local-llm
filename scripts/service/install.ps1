@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Register STT (8081), TTS (8082), the LLM (8080) and LiveKit (7880) as Windows services that start at boot.
+  Register STT (8081), TTS (8082), the LLM (8080), LiveKit (7880) and, opt-in, the voice-service (4390) as Windows services.
 
 .DESCRIPTION
   Runs ON the box (admin), from any directory. Uses WinSW v2.12.0 (pinned, SHA-256 checked),
@@ -9,7 +9,11 @@
   which waits for the previous service's /health (load order STT -> TTS -> LLM) and then runs the
   existing start script in the foreground with the manual launch's flags. LiveKit (no GPU, no load
   order) runs bin\livekit\livekit-server.exe; scripts\livekit\install.ps1 provisions it first.
-  Every service: Automatic (delayed) start, runs as -Identity (default NT AUTHORITY\LocalService,
+  The voice-service (-Service voice, Command Deck code deployed later; prepare with scripts\service\voice-install.ps1)
+  runs scripts\service\run.ps1 -Service voice and is registered Stopped with start type Manual, no restart
+  policy and never started here, until -Finalize is run after the first good deploy (Automatic delayed +
+  restart 10 s up to 3/hour, set in place with sc.exe so a running service is not interrupted).
+  Every other service: Automatic (delayed) start, runs as -Identity (default NT AUTHORITY\LocalService,
   verified to reach the GPU), restarts after 10 s on failure up to 3 times per hour then stays
   stopped, stdout/stderr in logs\service\ (LiveKit: livekit\logs\) rolled at 10 MB, 5 files kept.
   Before registering, the manual instances (start.ps1 -Background) are stopped so no port is held
@@ -20,7 +24,10 @@
 .PARAMETER Identity
   Service account: LocalService (default) or LocalSystem.
 .PARAMETER Service
-  Services to (re)register: any of stt, tts, llm, livekit (default all four).
+  Services to (re)register: any of stt, tts, llm, livekit, voice (default: the first four; voice is opt-in).
+.PARAMETER Finalize
+  With -Service voice: switch an installed local-llm-voice to Automatic (delayed) start with bounded restarts.
+  Does not start, stop or re-register it.
 .PARAMETER NoStart
   Register only; do not start the services now.
 .PARAMETER DryRun
@@ -29,7 +36,8 @@
 [CmdletBinding()]
 param(
   [ValidateSet('LocalService', 'LocalSystem')][string]$Identity = 'LocalService',
-  [ValidateSet('stt', 'tts', 'llm', 'livekit')][string[]]$Service = @('stt', 'tts', 'llm', 'livekit'),
+  [ValidateSet('stt', 'tts', 'llm', 'livekit', 'voice')][string[]]$Service = @('stt', 'tts', 'llm', 'livekit'),
+  [switch]$Finalize,
   [switch]$NoStart,
   [int]$ReadyTimeoutSec = 900,
   [switch]$DryRun,
@@ -50,6 +58,8 @@ $AllServices = [ordered]@{
     Name = 'local-llm LLM (8080)'; Description = 'llama-server Qwen4-35B-A3B (OpenAI /v1), C:\local-llm\bin' }
   livekit = @{ Port = 7880; Health = '/'; Logs = 'livekit\logs'; Needs = 'bin\livekit\livekit-server.exe'
     Name = 'local-llm LiveKit (7880)'; Description = 'livekit-server WebRTC SFU (ws 7880, ICE TCP 7881, UDP 50000-50100), C:\local-llm\livekit' }
+  voice = @{ Port = 4390; Health = '/health'; Logs = 'voice-service\logs'; Needs = 'scripts\service\run.ps1'; Manual = $true
+    Name = 'local-llm voice-service (4390)'; Description = 'Command Deck voice-service (python -m voice_service.main serve), C:\local-llm\voice-service' }
 }
 $Services = [ordered]@{}
 foreach ($id in $AllServices.Keys) { if ($Service -contains $id) { $Services[$id] = $AllServices[$id] } }
@@ -69,8 +79,10 @@ function Get-Winsw {
   return $file
 }
 
-function Get-Config([string]$Id, [hashtable]$S) {
+function Get-Config([string]$Id, [hashtable]$S, [bool]$Manual = $false) {
   $restart = (1..3 | ForEach-Object { '  <onfailure action="restart" delay="10 sec"/>' }) -join "`r`n"
+  $mode = "  <startmode>Automatic</startmode>`r`n  <delayedAutoStart/>"
+  if ($Manual) { $mode = '  <startmode>Manual</startmode>'; $restart = '' }
   @"
 <service>
   <id>local-llm-$Id</id>
@@ -79,8 +91,7 @@ function Get-Config([string]$Id, [hashtable]$S) {
   <executable>$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe</executable>
   <arguments>-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$Root\scripts\service\run.ps1" -Service $Id -Root "$Root"</arguments>
   <workingdirectory>$Root</workingdirectory>
-  <startmode>Automatic</startmode>
-  <delayedAutoStart/>
+$mode
 $restart
   <onfailure action="none"/>
   <resetfailure>1 hour</resetfailure>
@@ -117,9 +128,9 @@ function Stop-Manual {
   }
 }
 
-function Wait-AllHealthy {
+function Wait-AllHealthy([string[]]$Ids) {
   $deadline = (Get-Date).AddSeconds($ReadyTimeoutSec)
-  foreach ($id in $Services.Keys) {
+  foreach ($id in $Ids) {
     $url = "http://127.0.0.1:$($Services[$id].Port)$($Services[$id].Health)"
     $log = "$Root\$($Services[$id].Logs)\local-llm-$id.out.log"
     while ($true) {
@@ -131,7 +142,22 @@ function Wait-AllHealthy {
   }
 }
 
+function Set-VoiceFinal {
+  $name = 'local-llm-voice'
+  if (-not (Get-Service -Name $name -ErrorAction SilentlyContinue)) { throw "$name is not installed; run scripts\service\voice-install.ps1 first" }
+  $xml = Join-Path $Root "bin\winsw\$name.xml"
+  if ($DryRun) { Write-Log "DRY RUN: would rewrite $xml (Automatic, delayed, 3 restarts/hour) and sc config $name start= delayed-auto, sc failure restart x3 / reset 3600"; return }
+  Set-Content -LiteralPath $xml -Value (Get-Config 'voice' $AllServices.voice $false) -Encoding UTF8
+  if ((Invoke-Native 'sc.exe' @('config', $name, 'start=', 'delayed-auto')) -ne 0) { throw "sc config $name start= delayed-auto failed" }
+  if ((Invoke-Native 'sc.exe' @('failure', $name, 'reset=', '3600', 'actions=', 'restart/10000/restart/10000/restart/10000/""/0')) -ne 0) { throw "sc failure $name failed" }
+  Write-Log "$name finalized: Automatic (delayed), restart after 10 s up to 3 times per hour (service state unchanged: $((Get-Service $name).Status))"
+}
+
 function Invoke-Main {
+  if ($Finalize) {
+    if ($Service -notcontains 'voice' -or $Service.Count -ne 1) { Complete-Run 1 '-Finalize needs -Service voice (only)' }
+    Set-VoiceFinal; return
+  }
   Write-Log "Install local-llm services $($Services.Keys -join ', ') as $Identity ($(if ($DryRun) { 'dry run' } else { 'execute' }))"
   foreach ($f in @('scripts\service\run.ps1') + @($Services.Values | ForEach-Object { $_.Needs })) {
     if (Test-Path -LiteralPath (Join-Path $Root $f)) { continue }
@@ -145,7 +171,7 @@ function Invoke-Main {
   if (-not $DryRun) { New-Item -ItemType Directory -Force -Path (@($bin) + @($Services.Values | ForEach-Object { Join-Path $Root $_.Logs })) | Out-Null }
   foreach ($id in $Services.Keys) {
     $name = "local-llm-$id"
-    $xml = Get-Config $id $Services[$id]
+    $xml = Get-Config $id $Services[$id] ([bool]$Services[$id].Manual)
     if ($DryRun) { Write-Log "DRY RUN: would write $bin\$name.xml:`n$xml"; Write-Log "DRY RUN: would register $name as $Identity"; continue }
     Copy-Item -LiteralPath $winsw -Destination (Join-Path $bin "$name.exe") -Force
     Set-Content -LiteralPath (Join-Path $bin "$name.xml") -Value $xml -Encoding UTF8
@@ -153,11 +179,13 @@ function Invoke-Main {
     if ($Identity -eq 'LocalService') {
       if ((Invoke-Native 'sc.exe' @('config', $name, 'obj=', 'NT AUTHORITY\LocalService')) -ne 0) { throw "sc config $name obj= LocalService failed" }
     }
-    Write-Log "registered $name (delayed automatic, $Identity)"
+    Write-Log "registered $name ($(if ($Services[$id].Manual) { 'Manual, left Stopped until deployed; -Finalize after the first good deploy' } else { 'delayed automatic' }), $Identity)"
   }
-  if ($NoStart -or $DryRun) { Write-Log "services not started now$(if ($NoStart) { ' (-NoStart)' }); they start at boot"; return }
-  foreach ($id in $Services.Keys) { Start-Service -Name "local-llm-$id"; Write-Log "started local-llm-$id" }
-  Wait-AllHealthy
+  $auto = @($Services.Keys | Where-Object { -not $Services[$_].Manual })
+  if ($Services.Contains('voice')) { Write-Log 'local-llm-voice left Stopped (Manual): the Command Deck deploy starts it (Restart-Service local-llm-voice)' }
+  if ($NoStart -or $DryRun -or -not $auto) { if ($auto) { Write-Log "services not started now$(if ($NoStart) { ' (-NoStart)' }); they start at boot" }; return }
+  foreach ($id in $auto) { Start-Service -Name "local-llm-$id"; Write-Log "started local-llm-$id" }
+  Wait-AllHealthy $auto
 }
 
 # ---- run block (inline by design: every scripts/<area>/<verb>.ps1 carries the same ~20 lines) ----

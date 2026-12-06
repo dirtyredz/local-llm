@@ -199,3 +199,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network
   Then delete `C:\local-llm\bin\livekit`, `C:\local-llm\livekit` and `config\secrets\livekit.env` if wanted.
 - **Verified 2026-12-06 from devpc:** `GET /` 200 `OK` on LAN and tailnet; `lk` 2.20.2 minted a token and `lk room join` connected (join response 15 ms); server ICE candidates `192.0.2.10` UDP 500xx + TCP 7881; ICE connected `192.0.2.20 <-> 192.0.2.10:50073` (UDP). Raw `/rtc` upgrade: 101 with a valid token, 401 with a tampered one.
 - **Tailnet:** signalling works at `ws://192.0.2.30:7880`. Because `node_ip` replaces the IPv4 host candidates, the tailnet IPv4 (192.0.2.30) is never offered; media still connected from devpc via Tailscale's IPv6 (`fd7a:115c:a1e0::/48`) host candidates, which the `Tailscale-In` rule admits. A remote client without tailnet IPv6 would need `rtc.node_ip`/`advertise_internal_ip`/`ips` changes; not solved.
+
+## voice-service host (S1h, 2026-12-06)
+
+gpubox is prepared to host Command Deck's voice-service as the WinSW service **`local-llm-voice`** (TCP **4390**). **Command Deck deploys the code**, with its own script; nothing from CD is in this repo and the service is **Stopped / Manual** until the first deploy.
+
+- **Contract (what CD can rely on):**
+  - Deploy root `C:\local-llm\voice-service\` (CD copies code there and builds `venv\`); `cache\` and `logs\` exist, LocalService modify. WinSW logs: `voice-service\logs\local-llm-voice.{out,err,wrapper}.log` (10 MB x 5).
+  - Command run by the service (via `scripts\service\run.ps1 -Service voice`, LocalService): `C:\local-llm\voice-service\venv\Scripts\python.exe -m voice_service.main serve`, working dir `C:\local-llm\voice-service`, env `VOICE_ENV_FILES=C:\local-llm\voice-service\voice.env;C:\local-llm\config\secrets\voice.env;C:\local-llm\config\secrets\livekit.env` (CD owns `voice-service\voice.env`, non-secret settings). Missing venv python: the run exits 1 with "voice-service is not deployed".
+  - Secret: `C:\local-llm\config\secrets\voice.env` holds `VOICE_LOCAL_SERVICE_SECRET=<32 random bytes, hex>`, created once, never regenerated, never in git or on devpc; same ACL as `livekit.env` (SYSTEM + Administrators full, LocalService read, no inheritance). CD reads it over ssh as admin when it needs the value. `livekit.env` supplies `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `LIVEKIT_KEYS`.
+  - Python tooling: pinned **uv 0.13.13** at `C:\local-llm\bin\uv\uv.exe` (copied from the STT install, same SHA-256-checked release). Keep every cache inside `C:\local-llm` when building the venv, e.g. `UV_CACHE_DIR=C:\local-llm\voice-service\cache\uv`, `UV_PYTHON_INSTALL_DIR=C:\local-llm\voice-service\python`, `UV_PYTHON_PREFERENCE=only-managed`, `UV_NO_CONFIG=1`, `TEMP/TMP` under `voice-service\cache`.
+  - Start / restart: `Restart-Service local-llm-voice` (admin; works from Stopped). Health: `GET http://192.0.2.10:4390/health` = 200 `{"status":"ok",...}`.
+  - Firewall `local-llm voice`: TCP 4390 from `192.0.2.0/24` and `100.64.0.0/10` (an unrelated enabled rule `ms-resource:AppTitle` already covers ports 4381-4390; it is left alone).
+- **After the first successful deploy** (on the box): `powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\install.ps1 -Service voice -Finalize` switches it to Automatic (delayed) with restart 10 s, 3 per hour, in place (the running service is not touched). Re-running `install.ps1 -Service voice` without `-Finalize` re-registers it Stopped / Manual again.
+- **Health:** `scripts\health\check.ps1` reports the voice check `SKIP` (not a failure) while undeployed (`-Local`: service not Running; remote: nothing answering), `PASS` on 200 `{"status":"ok"}`, `FAIL` when the service is Running (or answers) and is not healthy.
+- **Install / rollback** (on the box, any directory; copy `scripts\service`, `scripts\network`, `scripts\health` to `C:\local-llm\scripts\` first; `-DryRun` first):
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\voice-install.ps1   # uv, secret, dirs, firewall, service (Stopped/Manual); others untouched
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\uninstall.ps1 -Service voice   # rollback: stop + delete the service
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\voice-rule.ps1 -Remove          # rollback: delete the firewall rule
+```
+  Then delete `C:\local-llm\voice-service`, `C:\local-llm\bin\uv` and `config\secrets\voice.env` if wanted (CD's rollback of a bad deploy is its own: put the previous code back and `Restart-Service local-llm-voice`).
+- **Verified 2026-12-06:** `Get-Service local-llm-voice` Stopped / Manual (LocalService); `uv --version` 0.13.13; `voice.env` ACL read back as above; firewall rule read back; `check.ps1 -Local` passes for stt/tts/llm/livekit with the voice checks SKIPPED.

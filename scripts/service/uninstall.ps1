@@ -1,17 +1,17 @@
 <#
 .SYNOPSIS
-  Roll back scripts\service\install.ps1: stop and remove the local-llm-{livekit,llm,tts,stt} services.
+  Roll back scripts\service\install.ps1: stop and remove the local-llm-{voice,livekit,llm,tts,stt} services.
 
 .DESCRIPTION
   Runs ON the box (admin), from any directory. Stops the selected services (-Service, default all:
-  LiveKit, LLM, TTS, then STT), deletes them and removes their WinSW copies and XML from bin\winsw\. Logs under logs\service\
+  voice, LiveKit, LLM, TTS, then STT), deletes them and removes their WinSW copies and XML from bin\winsw\. Logs under logs\service\
   and the downloaded WinSW in downloads\winsw\ are kept. With -StartManual it then brings the
   stack back the pre-service way: start.ps1 -Background for STT, TTS and the LLM (in that order),
   which does not survive a reboot.
   Ends with OK / FAILED and exit code (0 ok, 2 failed).
 
 .PARAMETER Service
-  Services to remove: any of livekit, llm, tts, stt (default all). LiveKit alone:
+  Services to remove: any of voice, livekit, llm, tts, stt (default all). LiveKit alone:
   -Service livekit (then scripts\network\livekit-rule.ps1 -Remove for its firewall rules).
 .PARAMETER StartManual
   After removal, start the three model servers manually (hidden, as before S3); not LiveKit.
@@ -20,7 +20,7 @@
 #>
 [CmdletBinding()]
 param(
-  [ValidateSet('livekit', 'llm', 'tts', 'stt')][string[]]$Service = @('livekit', 'llm', 'tts', 'stt'),
+  [ValidateSet('voice', 'livekit', 'llm', 'tts', 'stt')][string[]]$Service = @('voice', 'livekit', 'llm', 'tts', 'stt'),
   [switch]$StartManual,
   [switch]$DryRun,
   [string]$Root = 'C:\local-llm'
@@ -31,7 +31,7 @@ $ScriptName = 'service-uninstall'
 
 function Invoke-Main {
   Write-Log "Uninstall local-llm services ($(if ($DryRun) { 'dry run' } else { 'execute' }))"
-  foreach ($id in @('livekit', 'llm', 'tts', 'stt') | Where-Object { $Service -contains $_ }) {
+  foreach ($id in @('voice', 'livekit', 'llm', 'tts', 'stt') | Where-Object { $Service -contains $_ }) {
     $name = "local-llm-$id"
     $svc = Get-Service -Name $name -ErrorAction SilentlyContinue
     if (-not $svc) { Write-Log "$name not installed"; continue }

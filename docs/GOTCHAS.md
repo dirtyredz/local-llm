@@ -44,3 +44,8 @@
 - **`node_ip` hides the tailnet IPv4.** With `use_external_ip: false` + `node_ip: 192.0.2.10` the server maps every IPv4 host candidate to 192.0.2.10 (NAT1To1), so 192.0.2.30 is never offered. Tailscale IPv6 (`fd7a:...`) host candidates are still offered, and devpc's media actually connected over them (the `Tailscale-In` rule admits any port on the tailnet IPs; our rule's `100.64.0.0/10` covers IPv4 only).
 - **Killing `livekit-server.exe` counts toward the 3-restarts-per-hour budget**; `Restart-Service` does not. Back in ~11 s after a kill (10 s restart delay), <1 s after `Restart-Service`.
 - **Command Deck's `check-livekit.ps1` dot-sources `scripts\mobile\signing\owner-run.ps1`, which needs a `.git` or `package.json` above it**; to run it on the box from a temp copy, put a stub `package.json` at the copy's root.
+
+## voice-service host (4390, S1h)
+- **`local-llm-voice` is Manual and Stopped on purpose until Command Deck deploys the code**; `run.ps1 -Service voice` exits 1 ("not deployed") if the venv python is missing, so a stray start does not loop. `install.ps1 -Service voice -Finalize` (after the first good deploy) switches it to delayed-auto with 3 restarts/hour via `sc.exe` without touching the running service; re-running `install.ps1 -Service voice` resets it to Manual/Stopped.
+- **`voice.env` secret is create-once**: `voice-install.ps1` keeps an existing `config\secrets\voice.env`; delete it deliberately to rotate (CD must then re-read it).
+- **An unrelated enabled inbound rule `ms-resource:AppTitle` (all profiles, ports 4381-4390) already covers 4390**; `voice-rule.ps1` lists it as an overlap and does not change it.
