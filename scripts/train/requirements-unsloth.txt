@@ -1,0 +1,16 @@
+# Unsloth QLoRA venv (train\unsloth\venv). Installed with: uv pip install --torch-backend cu126 -r <this>
+# Unpinned, uv picks unsloth 2025.7.2 (its trl import breaks): unsloth-zoo >= 2026.12.2 needs torchao >= 0.13,
+# and the PyTorch cu126 index has no Windows torchao wheel, so take PyPI's pure-Python one by URL + hash.
+torch==2.8.0
+torchvision==0.23.0
+unsloth==2026.12.3
+unsloth-zoo==2026.12.2
+torchao @ https://files.pythonhosted.org/packages/ec/32/43bbd27cd5aa6b5bb6dbf46d4cfe2757814b023394279c446eeaba9c1f63/torchao-0.13.0-py3-none-any.whl#sha256=d27a1ca3569d95791ab4d0a0f75507606aaca984485e77ae7116179423bf2e01
+triton-windows==3.4.0.post21  # triton 3.4 is the torch 2.8 pairing; uv otherwise picks 3.9
+transformers==5.17.0
+trl==1.15.0
+peft==0.22.0
+bitsandbytes==0.50.2
+accelerate==1.16.0
+datasets==4.8.5
+xformers==0.0.32.post2
