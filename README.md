@@ -37,7 +37,7 @@ On the box (`ssh ...` then), each script takes `-DryRun` and ends `OK` / `FAILED
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\host\prepare.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\serving\install.ps1            # -Quant UD-IQ3_XXS for the fallback
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\configure.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\serving\start.ps1 -Background -ListenAddress "127.0.0.1,192.0.2.10"
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\serving\start.ps1 -Background -ListenAddress "0.0.0.0"
 ```
 
 `start.ps1` without `-Background` runs the server in the current console (Ctrl+C stops it).
@@ -97,6 +97,20 @@ this project). CUDA sysmem fallback is left at the driver default; llama.cpp pla
 
   Clone check (cosine similarity of XTTS speaker embeddings vs the reference; 58 built-in non-clone XTTS voices score max 0.525, median 0.181): XTTS outputs 0.76-0.77, F5 outputs 0.83-0.88 for sentences >= 4 s (both ~0.49 for the 1 s sentence, too short to score). The voice-quality verdict is the owner's blinded A/B.
 - Outside the root (Windows-managed): the firewall rule; GPU shader cache `%LOCALAPPDATA%\D3DSCache` (driver). `uv python install` runs with `--no-registry`.
+
+### Skippy reference pick (S2, 2026-12-06)
+
+`scripts/voices/pick-ref.ps1` (devpc, `-DryRun`) installs each candidate as `voices\skippy\ref.wav`, restarts the TTS service, runs `probe.mjs` (3 sentences x 3 runs, STT round trip), then scores on the box with `score_refs.py`: **similarity = cosine of XTTS-v2 speaker-encoder embeddings (same method as S1c), each output (>= 3 s) vs the mean over the 26-clip comparison set minus the candidate's own clip**. Clip checks: STT transcript vs manifest (all 0 WER), set consistency, pause floor (5th-percentile 20 ms level, <= -40 dBFS). Rank: similarity (0.01 bands), 10-20 s first, WER, first audio.
+
+| Rank | Clip | s | Output sim | Output WER | First audio median / max ms | Clip set sim | Pause floor dB |
+|---|---|---|---|---|---|---|---|
+| 1 | **temp** (S1c clip, kept) | 12.2 | 0.715 | 0.008 | 179 / 223 | 0.842 | -54.8 |
+| 2 | ft_003 | 14.0 | 0.696 | 0 | 178 / 244 | 0.840 | -80.0 |
+| 3 | ft_009 | 14.1 | 0.700 | 0.015 | 178 / 257 | 0.837 | -84.6 |
+| - | ref_20s / ref_10s / ft_013 / ft_020 / ref_06s | | 0.690 / 0.684 / 0.678 / 0.678 / 0.676 | | 167-184 median | | |
+| excluded | ft_014 (set sim 0.708, > 0.1 below median 0.847) | 11.3 | 0.574 | | | | |
+
+Winner = the existing temporary clip, so the installed reference is unchanged (a copy is kept as `ref-temp.wav/.txt`). Top-3 samples: `C:\local-llm\tts\samples\refpick\` and devpc `.tmp\tts-samples\refpick\` (README + results.json). The spread is small (0.68-0.72); the owner's A/B decides.
 
 ## Boot services (S3, 2026-12-06)
 

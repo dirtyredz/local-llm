@@ -12,6 +12,8 @@
 - **nvidia-smi shows `[N/A]` per-process VRAM on this WDDM card.** Use `(Get-Counter "\GPU Process Memory(*)\Dedicated Usage").CounterSamples` (instances are `pid_<pid>_...`). llama-server's "Shared Usage" (~13 GB) is pinned host memory for the RAM-side experts, not VRAM.
 - **The GPU is shared:** STT and TTS Python services from `C:\local-llm\stt\` and `C:\local-llm\tts\` already hold ~5 GB. Check the counter above before raising the LLM's VRAM.
 
+- **Tailscale's installer adds its own inbound rule `Tailscale-In`** (any program/port/protocol, local address = the box's tailnet IPs only, Domain/Private profiles). So every tailnet peer reaches every listening port on 192.0.2.30, not just 8080-8082; the `local-llm tailnet` rule is redundant with it but kept as the explicit record. LAN exposure of 8080 is only `local-llm TCP 8080` (the other "any port" inbound allows on the box are per-app AppContainer rules for Store apps).
+
 ## STT (8081)
 - **WhisperLive finals come from its own repetition endpointer**: a partial becomes final after it repeats `same_output_threshold` times unchanged (upstream default 10 = ~3.5 s after speech ends; we default to 3 = median ~1 s, worst ~3.5 s when punctuation flips). For snappy turn-taking the client should send `END_OF_AUDIO` when its own VAD ends the turn (final in ~0.2 s), which closes that stream.
 - **First partial needs >= 1 s of audio** (WhisperLive waits for a 1 s chunk), so partials start ~1.2 s in.

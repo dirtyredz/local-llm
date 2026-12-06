@@ -116,7 +116,7 @@ try {
   $eligible = @($objs | Where-Object eligible)
   if (-not $eligible) { throw 'no eligible candidate' }
   $best = ($eligible | Measure-Object out_sim -Maximum).Maximum
-  $ranked = @($eligible | Sort-Object @{ e = { $_.out_sim -lt $best - $SimBand } }, @{ e = { -not ($_.clip_s -ge 10 -and $_.clip_s -le 20) } }, out_wer_mean, first_ms_median, @{ e = { -$_.out_sim } })
+  $ranked = @($eligible | Sort-Object @{ e = { [Math]::Floor(($best - $_.out_sim) / $SimBand) } }, @{ e = { -not ($_.clip_s -ge 10 -and $_.clip_s -le 20) } }, out_wer_mean, first_ms_median, @{ e = { -$_.out_sim } })
   $ranked += @($objs | Where-Object { -not $_.eligible })
   $winner = $ranked[0].candidate
   Write-Host "winner: $winner"

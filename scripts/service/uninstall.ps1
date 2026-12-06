@@ -44,7 +44,7 @@ function Invoke-Main {
   $manual = @(
     @('scripts\stt\start.ps1', @{}),
     @('scripts\tts\start.ps1', @{}),
-    @('scripts\serving\start.ps1', @{ ListenAddress = '127.0.0.1,192.0.2.10' })
+    @('scripts\serving\start.ps1', @{ ListenAddress = '0.0.0.0' })
   )
   foreach ($m in $manual) {
     $script = Join-Path $Root $m[0]; $flags = $m[1]
