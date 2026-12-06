@@ -146,7 +146,7 @@ Target (ElevenLabs parity): first audio < ~500 ms after any idle gap. `node scri
 
 ## Boot services (S3, 2026-12-06)
 
-- Three Windows services, all **Automatic (delayed start)**, running as **NT AUTHORITY\LocalService** (no password; verified to run CUDA inference on the RTX 4080): `local-llm-stt` (8081), `local-llm-tts` (8082), `local-llm-llm` (8080). Nobody needs to log in.
+- Three Windows services, all **Automatic (delayed start)**, running as **NT AUTHORITY\LocalService** (no password; verified to run CUDA inference on the RTX 4080): `local-llm-stt` (8081), `local-llm-tts` (8082), `local-llm-llm` (8080). Nobody needs to log in. A fourth, `local-llm-livekit` (7880), was added in S1g (see "LiveKit server" below); `install.ps1 -Service <ids>` / `uninstall.ps1 -Service <ids>` act on a subset and leave the rest running.
 - Wrapper: WinSW v2.12.0 (`WinSW-x64.exe`, SHA-256 `05b82d46...b3a0da`, kept in `C:\local-llm\downloads\winsw\`), copied per service to `C:\local-llm\bin\winsw\local-llm-<svc>.exe` with its generated `.xml`.
 - Each service runs `scripts\service\run.ps1 -Service <svc>`: trims old per-launch logs (newest 10 kept), waits for the previous service's `/health` (boot load order STT -> TTS -> LLM, so the models load one at a time), stops any stale instance, then runs the area's `start.ps1` in the foreground with the same flags as the old manual launch.
 - Recovery: restart 10 s after a failure, at most 3 times per hour (then it stays stopped until the next hour or a manual start). Tested: killing the STT interpreter brought it back healthy in 13 s.
@@ -162,7 +162,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service
 Restart-Service local-llm-tts      # e.g. after changing a voice clip; Stop-Service / Start-Service likewise
 ```
 
-- Health (from devpc or the box): `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\health\check.ps1 [-SttWav <16 kHz mono wav>] [-HostName 127.0.0.1 -Local]`. Checks `/health` on all three plus one real LLM completion, STT transcription (skipped with a note when no WAV is found; default = newest `.tmp\**\*.16k.wav`) and TTS synthesis; `-Local` adds service state/account, GPU memory per process, power settings and that each server's executable and working directory are under `C:\local-llm\`.
+- Health (from devpc or the box): `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\health\check.ps1 [-SttWav <16 kHz mono wav>] [-HostName 127.0.0.1 -Local]`. Checks `/health` on all three, LiveKit `GET :7880/` = `OK`, plus one real LLM completion, STT transcription (skipped with a note when no WAV is found; default = newest `.tmp\**\*.16k.wav`) and TTS synthesis; `-Local` adds service state/account (all four services), GPU memory per process, power settings and that each server's executable and working directory are under `C:\local-llm\`.
 - Outside the root (Windows-managed): the service entries (`HKLM\SYSTEM\CurrentControlSet\Services\local-llm-*`) and their Service Control Manager events in the System event log. LocalService's profile (`C:\Windows\ServiceProfiles\LocalService`) gets only PowerShell's own `ModuleAnalysisCache` / `StartupProfileData` (checked 2026-12-06); the servers write nothing there, every temp/cache path is set inside the root by `start.ps1`.
 
 ## Network pin and Tailscale (S1f, 2026-12-06)
@@ -181,3 +181,21 @@ Restart-Service local-llm-tts      # e.g. after changing a voice clip; Stop-Serv
   (all profiles). The LAN rules `local-llm TCP <port>` are unchanged.
 - **Rollback:** `tailscale logout` (then uninstall "Tailscale" in Apps, or `msiexec /x` the MSI);
   `Remove-NetFirewallRule -DisplayName 'local-llm tailnet'`; delete the node in the Tailscale admin console.
+
+## LiveKit server (S1g, 2026-12-06)
+
+- **What:** native Windows `livekit-server` **1.13.11** (`livekit_1.13.11_windows_amd64.zip`, SHA-256 `5d071ea43339f0140d24a66f0b2ff8a7bf6c4d0dceb19b30abca835670213667`, kept in `C:\local-llm\downloads\livekit\`), exe at `C:\local-llm\bin\livekit\livekit-server.exe`, run by the boot service **`local-llm-livekit`** (WinSW, LocalService, delayed auto start, restart 10 s after a failure up to 3/hour). No GPU; no load order (starts alongside the others). For Command Deck's local voice stack.
+- **Ports** (all inbound-allowed from `192.0.2.0/24` and `100.64.0.0/10`, any local address, rules `local-llm livekit TCP` and `local-llm livekit UDP`): TCP **7880** signalling + API (`ws://192.0.2.10:7880`, `GET /` answers `OK`), TCP **7881** ICE over TCP, UDP **50000-50100** ICE/media.
+- **Config:** `C:\local-llm\livekit\livekit.yaml` (no secret; aligned with Command Deck's `src/voice-service/deploy/livekit.yaml`): `use_external_ip: false`, `node_ip: 192.0.2.10`, `room.auto_create: true`, `empty_timeout: 60`, log level info. Logs: `C:\local-llm\livekit\logs\local-llm-livekit.{out,err,wrapper}.log` (rolled at 10 MB, 5 kept).
+- **Secrets:** `C:\local-llm\config\secrets\livekit.env` only (never in git, never on devpc). Folder ACL: SYSTEM + Administrators full, LocalService read, inheritance removed (no Authenticated Users). Lines: `LIVEKIT_API_KEY=` (key name `gpubox`), `LIVEKIT_API_SECRET=` (32 random bytes, hex), `LIVEKIT_KEYS=` (`<key>: <secret>`, what livekit-server reads). `run.ps1 -Service livekit` sets `LIVEKIT_KEYS` in the server's environment from this file; `install.ps1` generates the file only when it is missing (rerunning keeps the pair).
+- **How Command Deck reads the pair:** over ssh as admin, into its process environment, never to disk on devpc, e.g. `ssh user@192.0.2.10 "Get-Content C:\local-llm\config\secrets\livekit.env"` and take `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`. CD's own `scripts\voice\local\check-livekit.ps1 -Apply` needs the file on disk, so run it on the box (it passed 3/3 there on 2026-12-06).
+- **Install / rollback** (on the box, any directory, `-DryRun` first; copy `scripts/livekit`, `scripts/service`, `scripts/network`, `scripts/health` to `C:\local-llm\scripts\` first):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\livekit\install.ps1          # binary, secrets, yaml, firewall, service (others untouched)
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\uninstall.ps1 -Service livekit   # rollback: stop + delete the service
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\livekit-rule.ps1 -Remove        # rollback: delete the two firewall rules
+```
+  Then delete `C:\local-llm\bin\livekit`, `C:\local-llm\livekit` and `config\secrets\livekit.env` if wanted.
+- **Verified 2026-12-06 from devpc:** `GET /` 200 `OK` on LAN and tailnet; `lk` 2.20.2 minted a token and `lk room join` connected (join response 15 ms); server ICE candidates `192.0.2.10` UDP 500xx + TCP 7881; ICE connected `192.0.2.20 <-> 192.0.2.10:50073` (UDP). Raw `/rtc` upgrade: 101 with a valid token, 401 with a tampered one.
+- **Tailnet:** signalling works at `ws://192.0.2.30:7880`. Because `node_ip` replaces the IPv4 host candidates, the tailnet IPv4 (192.0.2.30) is never offered; media still connected from devpc via Tailscale's IPv6 (`fd7a:115c:a1e0::/48`) host candidates, which the `Tailscale-In` rule admits. A remote client without tailnet IPv6 would need `rtc.node_ip`/`advertise_internal_ip`/`ips` changes; not solved.

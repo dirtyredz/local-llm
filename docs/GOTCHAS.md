@@ -37,3 +37,10 @@
 - **`start.ps1 -Stop` with nothing running threw** (`$procs = Get-ServerProcess` is `$null` under StrictMode, `.Count` fails); fixed with `@(...)`. run.ps1 calls `-Stop` before every launch to clear orphans.
 - **Killing only the venv launcher `python.exe` would orphan the real interpreter** (venv `python.exe` spawns the base CPython as a child) and keep the port; run.ps1's stale-instance stop covers that on the restart.
 - **WinSW's `.out.log` shows 0 bytes in `dir` while it is being written**; read it with `Get-Content -Tail`.
+
+## LiveKit (7880, S1g)
+- **livekit-server prints a Go stack trace at every start on Windows** (`hwstats.newPlatformCPUMonitor` / `cpu_null.go`, then "Windows detected, capacity management is unavailable"). It is a warning, not a crash: the server keeps running. Don't chase it when reading `livekit\logs\local-llm-livekit.out.log`.
+- **The secret is never in `livekit.yaml`:** livekit-server reads `LIVEKIT_KEYS="<key>: <secret>"` from its environment, which `run.ps1 -Service livekit` sets from `config\secrets\livekit.env`. The env file is only readable by SYSTEM, Administrators and LocalService; `C:\local-llm` otherwise inherits `Authenticated Users: Modify` from `C:\`, so the secrets folder has inheritance removed.
+- **`node_ip` hides the tailnet IPv4.** With `use_external_ip: false` + `node_ip: 192.0.2.10` the server maps every IPv4 host candidate to 192.0.2.10 (NAT1To1), so 192.0.2.30 is never offered. Tailscale IPv6 (`fd7a:...`) host candidates are still offered, and devpc's media actually connected over them (the `Tailscale-In` rule admits any port on the tailnet IPs; our rule's `100.64.0.0/10` covers IPv4 only).
+- **Killing `livekit-server.exe` counts toward the 3-restarts-per-hour budget**; `Restart-Service` does not. Back in ~11 s after a kill (10 s restart delay), <1 s after `Restart-Service`.
+- **Command Deck's `check-livekit.ps1` dot-sources `scripts\mobile\signing\owner-run.ps1`, which needs a `.git` or `package.json` above it**; to run it on the box from a temp copy, put a stub `package.json` at the copy's root.
