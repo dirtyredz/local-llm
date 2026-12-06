@@ -36,6 +36,7 @@ param(
   [int]$MaxMinutes = 120,
   [int]$FreeBelowMiB = 4500,
   [int]$HeldOut = 8,
+  [int]$KeepRuns = 2,
   [switch]$DryRun,
   [string]$Root = 'C:\local-llm'
 )
@@ -114,6 +115,7 @@ function Invoke-Trainer {
 
 function Wait-Ready([string[]]$Names) {
   $ports = @{ 'local-llm-tts' = 8082; 'local-llm-llm' = 8080; 'local-llm-voice' = 4390 }
+  $allOk = $true
   foreach ($n in $Names) {
     $deadline = (Get-Date).AddSeconds(180); $ok = $false
     while (-not $ok -and (Get-Date) -lt $deadline) {
@@ -121,26 +123,60 @@ function Wait-Ready([string[]]$Names) {
       if (-not $ok) { Start-Sleep -Seconds 3 }
     }
     Write-Log "$n /health :$($ports[$n]) $(if ($ok) { 'ready' } else { 'NOT READY after 180 s' })"
+    if (-not $ok) { $allOk = $false }
   }
+  return $allOk
 }
 
 function Restore-Services([string[]]$Names) {
   foreach ($n in $Names) {
     if (-not (Get-Service -Name $n -ErrorAction SilentlyContinue)) { continue }
+    if ((Get-Service -Name $n).Status -eq 'Running' -and -not $script:StopAt.ContainsKey($n)) { continue }
     try {
       Write-Log "start $n"
       Start-Service -Name $n
-      $at = if ($script:StopAt.ContainsKey($n)) { $script:StopAt[$n] } else { $null }
-      if ($at) { Write-Log ("downtime {0}: {1} s" -f $n, [int]((Get-Date) - $at).TotalSeconds) }
+      if ($script:StopAt.ContainsKey($n)) { Write-Log ("downtime {0}: {1} s" -f $n, [int]((Get-Date) - $script:StopAt[$n]).TotalSeconds); $script:StopAt.Remove($n) }
     } catch { Write-Log "FAILED to start ${n}: $($_.Exception.Message)"; $script:RestoreFailed = $true }
   }
+}
+
+function Get-BestCheckpoint {
+  $all = @(Get-ChildItem -LiteralPath $RunDir -Recurse -File -Filter '*.pth' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(best_model|checkpoint_)' })
+  $plain = @($all | Where-Object Name -eq 'best_model.pth')
+  if ($plain) { return $plain[0] }
+  $best = @($all | Where-Object Name -like 'best_model*' | Sort-Object LastWriteTime -Descending)
+  if ($best) { return $best[0] }
+  return @($all | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
+}
+
+function Get-TreeBytes([string]$Path) {
+  [long](@(Get-ChildItem -LiteralPath $Path -Recurse -File -ErrorAction SilentlyContinue) | Measure-Object Length -Sum).Sum
+}
+
+function Invoke-Retention {
+  $freed = [long]0
+  $best = Get-BestCheckpoint
+  if ($best) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $RunDir -Recurse -File -Filter '*.pth' | Where-Object { $_.Name -match '^(best_model|checkpoint_)' -and $_.FullName -ne $best.FullName })) {
+      Write-Log "delete $($f.FullName) ($([int]($f.Length / 1MB)) MiB)"; $freed += $f.Length; Remove-Item -LiteralPath $f.FullName -Force
+    }
+    Write-Log "kept best checkpoint $($best.FullName)"
+  }
+  $runs = Join-Path $Train 'runs'
+  $old = @(Get-ChildItem -LiteralPath $runs -Directory | Where-Object { $_.Name -match '^xtts-skippy-\d{8}-\d{6}$' -and $_.FullName -ne $RunDir } | Sort-Object Name -Descending | Select-Object -Skip ([Math]::Max(0, $KeepRuns - 1)))
+  foreach ($d in $old) {
+    $b = Get-TreeBytes $d.FullName
+    Write-Log "delete old run $($d.FullName) ($([int]($b / 1MB)) MiB)"; $freed += $b; Remove-Item -LiteralPath $d.FullName -Recurse -Force
+  }
+  Write-Log "retention freed $([int]($freed / 1MB)) MiB"
 }
 
 function Invoke-Main {
   $plan = @("heldout split ($HeldOut clips) if $Data\heldout.txt is absent",
     'stop local-llm-voice (if running), local-llm-llm, local-llm-tts; wait for GPU free',
     "train $Epochs epochs, batch $Batch, grad-accum $GradAccum -> $RunDir (max $MaxMinutes min)",
-    'finally: start local-llm-tts, local-llm-llm (+ voice if it ran), health check -Local')
+    "on success: keep only the best checkpoint in the run, keep the newest $KeepRuns runs of xtts-skippy-*",
+    'finally: start local-llm-tts, local-llm-llm (+ voice if it ran), wait for /health, health check -Local')
   if ($DryRun) { $plan | ForEach-Object { Write-Log "DRY RUN: $_" }; return }
   foreach ($f in $Py, $Ft, $Split, $Check, (Join-Path $Data 'metadata_train.csv'), (Join-Path $Base 'model.pth')) {
     if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f" }
@@ -152,16 +188,17 @@ function Invoke-Main {
   try {
     Stop-GpuServices $wasRunning
     Invoke-Trainer
+    Invoke-Retention
   } catch { $failure = $_.Exception.Message; Write-Log "ERROR: $failure" }
   finally {
     $restore = @('local-llm-tts', 'local-llm-llm', 'local-llm-voice' | Where-Object { $wasRunning -contains $_ })
     Restore-Services $restore
-    Wait-Ready $restore
+    $ready = Wait-Ready $restore
   }
   $health = Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Check, '-Local', '-Root', $Root)
   Write-Log ("total downtime window: {0} s (stop of the first service to health check done)" -f [int]((Get-Date) - $t0).TotalSeconds)
   if ($failure) { Complete-Run 2 $failure }
-  if ($script:RestoreFailed -or $health -ne 0) { Complete-Run 2 "services not healthy after the run (health exit $health)" }
+  if ($script:RestoreFailed -or -not $ready -or $health -ne 0) { Complete-Run 2 "services not healthy after the run (ready $ready, health exit $health)" }
 }
 
 # ---- run block (inline by design: every scripts/<area>/<verb>.ps1 carries the same ~20 lines) ----
