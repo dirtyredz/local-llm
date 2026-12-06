@@ -1,5 +1,6 @@
 # GOTCHAS
 
+## LLM / host (8080)
 - **Processes started over SSH die with the session.** Windows OpenSSH puts session children in a job object. Long runs (downloads, the server) are launched through WMI `Win32_Process.Create` (`start.ps1 -Background`), which also means they do NOT inherit the caller's environment: the hidden launcher re-runs `start.ps1` in foreground mode so the rooted TEMP/cache variables are set inside it.
 - **Windows PowerShell 5.1 + `$ErrorActionPreference='Stop'` + native stderr = exception.** `powercfg` prints "does not exist" on stderr; wrap native calls with `Continue` (the run block's `Invoke-Native` does).
 - **No Wi-Fi "Power Saving Mode" in this box's power plan** (subgroup `19cad1e3-...` absent). The only Wi-Fi power control is the adapter's "Allow the computer to turn off this device" box, i.e. WMI `root\wmi MSPower_DeviceEnable`; `Set-NetAdapterPowerManagement` on Windows 10 has no parameter for it. It was Enabled until `prepare.ps1` cleared it on 2026-12-06.
@@ -10,3 +11,10 @@
 - **Hugging Face downloads can stall** on one CDN connection (seen 2026-12-06: ~1.8 MB/s instead of ~45 MB/s). `install.ps1` passes `--speed-limit 1000000 --speed-time 60` so curl drops a slow connection and retries with resume (`-C -`); rerunning the script also resumes from the `.part` file.
 - **nvidia-smi shows `[N/A]` per-process VRAM on this WDDM card.** Use `(Get-Counter "\GPU Process Memory(*)\Dedicated Usage").CounterSamples` (instances are `pid_<pid>_...`). llama-server's "Shared Usage" (~13 GB) is pinned host memory for the RAM-side experts, not VRAM.
 - **The GPU is shared:** STT and TTS Python services from `C:\local-llm\stt\` and `C:\local-llm\tts\` already hold ~5 GB. Check the counter above before raising the LLM's VRAM.
+
+## STT (8081)
+- **WhisperLive finals come from its own repetition endpointer**: a partial becomes final after it repeats `same_output_threshold` times unchanged (upstream default 10 = ~3.5 s after speech ends; we default to 3 = median ~1 s, worst ~3.5 s when punctuation flips). For snappy turn-taking the client should send `END_OF_AUDIO` when its own VAD ends the turn (final in ~0.2 s), which closes that stream.
+- **First partial needs >= 1 s of audio** (WhisperLive waits for a 1 s chunk), so partials start ~1.2 s in.
+- **cuBLAS for CTranslate2 on Windows comes from the `nvidia-cublas-cu12` wheel** (pinned 12.6 for driver 560); `server.py` adds its `bin` to the DLL search path before importing ctranslate2. cuDNN 9 ships inside the ctranslate2 wheel.
+- **Per-process VRAM shows `[N/A]` on WDDM**; measure STT by total `memory.used` before/after load.
+- **`small` mishears domain words** ("dots" for "darts"); `distil-large-v3` inserted words; `large-v3-turbo` had no errors on the test excerpts beyond the invented name, at ~1.95 GB.

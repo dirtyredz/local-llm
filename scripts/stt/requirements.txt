@@ -1,0 +1,4 @@
+whisper-live==0.11.0
+faster-whisper==1.2.0
+ctranslate2==4.9.2
+nvidia-cublas-cu12>=12.6,<12.7

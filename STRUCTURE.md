@@ -6,7 +6,8 @@ local-llm: scripts and docs that set up and run the household LLM host (GPU box 
 - `scripts/owner/` — owner-run step wrapper + templates (copied verbatim from the harness).
 - `scripts/host/` — box preparation: `prepare.ps1` (folders, host snapshot, sleep/hibernate/Wi-Fi power checks).
 - `scripts/serving/` — llama-server: `install.ps1` (pinned llama.cpp + GGUF, SHA-256 verified), `start.ps1` (foreground or hidden launch).
-- `scripts/network/` — `configure.ps1` (LAN-scoped Windows Firewall allow rule).
+- `scripts/stt/` — speech-to-text service: install/start scripts, `server.py` (WhisperLive bridge), `probe.mjs` (LAN probe client), `requirements.txt`.
+- `scripts/network/` — `configure.ps1` (LAN-scoped Windows Firewall allow rules: `configure.ps1` for the LLM port 8080, `stt-rule.ps1` for STT port 8081).
 - `docs/plans/` — plans (Owner asks table first).
 - `docs/items/` — Docket work items (use `dk` only).
 - `.tmp/` — scratch and logs (gitignored).
