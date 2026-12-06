@@ -4,6 +4,7 @@
 // service and report the word error rate against the input text (intelligibility check).
 //   node scripts/tts/probe.mjs --out .tmp/tts-probe [--url http://192.0.2.10:8082] [--voice skippy]
 //        [--runs 3] [--stt http://192.0.2.10:8081] [--text "..."]... [--cancel-after-first]
+//        [--gaps 20,60,300]   (idle-penalty mode: wait each gap, then time one sentence)
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,6 +19,7 @@ const { values: a } = parseArgs({
     out: { type: 'string', default: '.tmp/tts-probe' },
     text: { type: 'string', multiple: true },
     tag: { type: 'string', default: 'run' },
+    gaps: { type: 'string' },
     'cancel-after-first': { type: 'boolean', default: false },
   },
 });
@@ -60,36 +62,45 @@ async function transcribe(file) {
   return (await r.json()).text ?? '';
 }
 
-const rows = [];
+// --gaps 20,60,300: idle-penalty mode. Each run waits each gap (seconds, no requests) and then
+// synthesises only the second sentence, so first_ms is "first audio after N s idle".
+const gaps = a.gaps ? a.gaps.split(',').map(Number) : null;
+const jobs = [];
 for (let run = 1; run <= Number(a.runs); run++) {
-  for (const [i, text] of sentences.entries()) {
-    const ctrl = new AbortController();
-    const t0 = performance.now();
-    const res = await fetch(`${a.url}/v1/audio/speech`, {
-      method: 'POST', signal: ctrl.signal, headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'tts', input: text, voice: a.voice, response_format: 'pcm' }),
-    });
-    if (!res.ok) throw new Error(`speech ${res.status}: ${await res.text()}`);
-    const rate = Number(res.headers.get('x-sample-rate'));
-    const parts = [];
-    let first = null;
-    try {
-      for await (const chunk of res.body) {
-        first ??= performance.now() - t0;
-        parts.push(Buffer.from(chunk));
-        if (a['cancel-after-first']) { ctrl.abort(); break; }
-      }
-    } catch (e) { if (!a['cancel-after-first']) throw e; }
-    const total = performance.now() - t0;
-    const pcm = Buffer.concat(parts);
-    const audio = pcm.length / 2 / rate;
-    const file = join(a.out, `${a.tag}-s${i + 1}-r${run}.wav`);
-    writeFileSync(file, wav(pcm, rate));
-    const row = { run, sentence: i + 1, chars: text.length, rate, first_ms: Math.round(first), total_ms: Math.round(total), audio_s: +audio.toFixed(2), rtf: +(total / 1000 / audio).toFixed(3), file };
-    if (a.stt && !a['cancel-after-first']) { row.heard = await transcribe(file); row.wer = +wer(text, row.heard).toFixed(3); }
-    rows.push(row);
-    console.log(JSON.stringify(row));
-  }
+  if (gaps) for (const gap of gaps) jobs.push({ run, i: 1, text: sentences[Math.min(1, sentences.length - 1)], gap });
+  else for (const [i, text] of sentences.entries()) jobs.push({ run, i, text, gap: 0 });
+}
+const sleep = (s) => new Promise((res) => setTimeout(res, s * 1000));
+
+const rows = [];
+for (const { run, i, text, gap } of jobs) {
+  if (gap) await sleep(gap);
+  const ctrl = new AbortController();
+  const t0 = performance.now();
+  const res = await fetch(`${a.url}/v1/audio/speech`, {
+    method: 'POST', signal: ctrl.signal, headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'tts', input: text, voice: a.voice, response_format: 'pcm' }),
+  });
+  if (!res.ok) throw new Error(`speech ${res.status}: ${await res.text()}`);
+  const rate = Number(res.headers.get('x-sample-rate'));
+  const parts = [];
+  let first = null;
+  try {
+    for await (const chunk of res.body) {
+      first ??= performance.now() - t0;
+      parts.push(Buffer.from(chunk));
+      if (a['cancel-after-first']) { ctrl.abort(); break; }
+    }
+  } catch (e) { if (!a['cancel-after-first']) throw e; }
+  const total = performance.now() - t0;
+  const pcm = Buffer.concat(parts);
+  const audio = pcm.length / 2 / rate;
+  const file = join(a.out, `${a.tag}-s${i + 1}-r${run}${gap ? `-g${gap}` : ''}.wav`);
+  writeFileSync(file, wav(pcm, rate));
+  const row = { run, sentence: i + 1, gap_s: gap, at: new Date().toISOString(), chars: text.length, rate, first_ms: Math.round(first), total_ms: Math.round(total), audio_s: +audio.toFixed(2), rtf: +(total / 1000 / audio).toFixed(3), file };
+  if (a.stt && !a['cancel-after-first']) { row.heard = await transcribe(file); row.wer = +wer(text, row.heard).toFixed(3); }
+  rows.push(row);
+  console.log(JSON.stringify(row));
 }
 const firsts = rows.map((r) => r.first_ms).sort((x, y) => x - y);
 console.log(JSON.stringify({ summary: true, n: rows.length, first_ms_median: firsts[Math.floor(firsts.length / 2)], first_ms_max: firsts.at(-1) }));

@@ -25,6 +25,8 @@ param(
   [ValidateSet('xtts', 'f5')][string]$Engine = 'xtts',
   [int]$Port = 8082,
   [string]$ListenAddress = '0.0.0.0',
+  [double]$KeepWarmS = 15,
+  [switch]$KeepWarmFull,
   [switch]$Background,
   [switch]$Stop,
   [int]$ReadyTimeoutSec = 300,
@@ -57,8 +59,8 @@ function Set-TtsEnvironment {
 }
 
 function Start-Hidden {
-  $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Engine {1} -Port {2} -ListenAddress "{3}" -Root "{4}"' -f `
-    $PSCommandPath, $Engine, $Port, $ListenAddress, $Root
+  $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Engine {1} -Port {2} -ListenAddress "{3}" -Root "{4}" -KeepWarmS {5}{6}' -f `
+    $PSCommandPath, $Engine, $Port, $ListenAddress, $Root, $KeepWarmS, $(if ($KeepWarmFull) { ' -KeepWarmFull' } else { '' })
   if ($DryRun) { Write-Log "DRY RUN: would launch hidden: $cmd"; return }
   $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $Tts }
   if ($r.ReturnValue -ne 0) { throw "Win32_Process.Create returned $($r.ReturnValue)" }
@@ -90,7 +92,8 @@ function Invoke-Main {
   Write-Log "Start TTS $Engine on $ListenAddress`:$Port ($(if ($DryRun) { 'dry run' } elseif ($Background) { 'background' } else { 'foreground' }))"
   if ($Background) { Start-Hidden; return }
   $argList = @('-I', $server, '--engine', $Engine, '--model-dir', (Join-Path $Tts 'models'), '--voices-dir', $Voices,
-    '--host', $ListenAddress, '--port', "$Port")
+    '--host', $ListenAddress, '--port', "$Port", '--keep-warm-s', "$KeepWarmS")
+  if ($KeepWarmFull) { $argList += '--keep-warm-full' }
   if ($DryRun) { Write-Log "DRY RUN: would run in $Tts`: $py $($argList -join ' ')"; return }
   Set-TtsEnvironment
   $code = Invoke-Native $py $argList
