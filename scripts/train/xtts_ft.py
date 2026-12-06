@@ -44,7 +44,7 @@ def main():
         os.path.join(a.data, a.train_csv), os.path.join(a.data, a.eval_csv),
         a.out, max_audio_length=int(a.max_audio_seconds * 22050))
     print(json.dumps(dict(output=trainer_out, speaker_ref=speaker_ref, seconds=round(time.time() - t0, 1),
-                          peak_vram_gib=round(torch.cuda.max_memory_reserved() / 2**30, 2))))
+                          peak_vram_gib=round(torch.cuda.max_memory_reserved() / 2**30, 2)), default=str))
 
 
 if __name__ == "__main__":  # the recipe's DataLoader workers re-import this module on Windows (spawn)
