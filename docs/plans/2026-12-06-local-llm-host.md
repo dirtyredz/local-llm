@@ -42,6 +42,14 @@ Goal now: gpubox hosts the whole local voice stack (STT + LLM brain + TTS) so it
 - **VRAM budget:** STT + TTS always fit: LLM weights + KV capped at about 9 GB, STT ~1-2 GB, TTS ~3-5 GB, ~1 GB headroom; verify with all three warm via nvidia-smi.
 - **Queue vs yield (decided on data in S2, prototype default now):** the voice path does not call this LLM (brain is Claude), so contention is GPU compute and memory bandwidth only. Default = coding jobs run on one slot and are never preempted; S2 measures STT final latency and TTS first-audio while a coding generation runs. If voice misses its bars under load, add a small gate: coding requests wait while STT/TTS report busy (voice yields nothing, coding yields), implemented as a tiny proxy in front of 8080, not a framework.
 
+## Amendment 4 2026-12-06 (owner ask via Skippy): fine-tuning tooling, slice S1e
+
+After the voice slices (S1b, S1c) and S1d: install and smoke-test only, NO training runs, all under `C:\local-llm\train\`, a separate venv per tool (isolated CUDA/torch), never disturbing the live STT/TTS/LLM services (smoke runs only when the GPU is idle or VRAM headroom allows; stop services only with a report).
+- (a) LLM fine-tune: Unsloth QLoRA (native Windows if it works, else WSL2 with its files kept under `C:\local-llm\train\wsl\` via export/import of a dedicated distro); 1-step QLoRA smoke on a small Qwen (~1-4B).
+- (b) TTS voice fine-tune tooling for the S1c winner (XTTS-v2 recipe and/or F5-TTS / Chatterbox finetune scripts): installed, version-pinned, and dry-run/import-checked.
+- (c) `scripts/train/prepare-dataset.ps1`: skippy inputs -> segments + transcripts (via the gpubox STT) -> training set (LJSpeech-style metadata + wavs) under `C:\local-llm\train\data\`. Audio never committed.
+- Report: what is installed, versions, and the exact commands for a first experiment. Mode: prototype.
+
 ## Owner asks (verbatim)
 
 | # | Owner's words (verbatim, with source) | Slice | Real-data acceptance check | Status |
@@ -49,6 +57,7 @@ Goal now: gpubox hosts the whole local voice stack (STT + LLM brain + TTS) so it
 | 1 | "make sure it doesnt hibernate on you" — brief | S1, S3 | Actual box retains disabled sleep, hibernate and hybrid sleep, plus maximum-performance Wi-Fi settings, after installation, reboot and an idle interval exceeding its former sleep timeout. Endpoint still answers from devpc. | kept |
 | 2 | "Make sure were working in a specific directory" — brief | S1–S4 | Inspect actual process working directories, downloaded binaries, model store, configuration, temporary files and logs: project-controlled files remain beneath `C:\local-llm\`; unavoidable Windows-managed locations are recorded in README. | kept |
 | 3 | "a new qwen local model dropped that i want to leverage, it has quints ... which allows running part of it inside ram vs the gpu" — owner via Skippy | S1, S2 | Qwen4-35B-A3B GGUF actually serving from llama-server with experts offloaded to system RAM (`--n-cpu-moe`), answering from devpc; measured tok/s and VRAM/RAM split reported. | kept |
+| 5 | "lets get the tooling for that downloaded so we have it, we will likely want to experiment with doing that especially for the skippy voice" — owner via Skippy | S1e | Tooling installed under `C:\local-llm\train\` and smoke-tested (1-step QLoRA on a small Qwen; TTS finetune tooling importable/dry-run; dataset-prep script builds a training set from skippy inputs with transcripts); live voice services undisturbed. No training runs. | kept |
 | 4 | "Ill want gpubox model to handle coding jobs if needed. ontop of handling voice" — owner via Skippy | S1d, S2 | A real repo coding task answered from devpc via 8080 while STT/TTS stay resident; voice latency bars still met during a coding generation (or the gate is added). | kept |
 
 ## Goal
