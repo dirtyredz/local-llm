@@ -13,8 +13,8 @@ docs/plans/2026-12-05-local-voice-stack.md).
 
 - **Wi-Fi MAC `00:00:00:00:00:02`** is the address to reserve at 192.0.2.10 in the UniFi main router
   (fixed-IP DHCP reservation, name "gpubox"; Windows stays on DHCP). The Ethernet NIC
-  (`00:00:00:00:00:01`) is disconnected with no IP, so it is not reserved. Reservation status: see the
-  S1f report; remove it in UniFi (Client Devices > gpubox > Settings > Fixed IP Address off).
+  (`00:00:00:00:00:01`) is disconnected with no IP, so it is not reserved. Reservation DONE 2026-12-06 (UniFi fixed IP, network Default, read-back verified, no conflict). UniFi API notes: use curl.exe -k (PS 5.1 Invoke-RestMethod fails TLS); the hostname secret already includes https://. To pin the Ethernet NIC later, ask Skippy. Removal:
+  remove it in UniFi (Client Devices > gpubox > Settings > Fixed IP Address off).
 - **Tailscale** installed by `scripts/network/tailscale.ps1` (run on the box, `-DryRun` first): signed MSI
   from pkgs.tailscale.com, kept in `C:\local-llm\downloads\tailscale\`; the install itself lands in
   `C:\Program Files\Tailscale\` (unavoidable). The service starts automatically at boot; node name
