@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Health check for the three model services (LLM 8080, STT 8081, TTS 8082), from devpc or the box.
+  Health check for the model services (LLM 8080, STT 8081, TTS 8082) and LiveKit (7880), from devpc or the box.
 
 .DESCRIPTION
   Runs from any directory, on devpc or on the box. For each service: GET /health must be 200,
@@ -8,7 +8,8 @@
     LLM: a short non-streamed chat completion must return content;
     STT: POST /v1/audio/transcriptions with -SttWav (16 kHz mono WAV) must return text; without a
          WAV (default: the newest *.16k.wav under the repo's .tmp\) the STT request is skipped with a note;
-    TTS: one short /v1/audio/speech synthesis must return PCM bytes.
+    TTS: one short /v1/audio/speech synthesis must return PCM bytes;
+    LiveKit: GET http://<host>:7880/ must return 200 'OK' (livekit-server's own health answer).
   -Local (on the box only) adds: service state/start mode/account, GPU memory (total and per
   process), power settings (AC sleep/hibernate/hybrid sleep = 0, hibernation unavailable, Wi-Fi
   adapter not allowed to power off), and that each server process's executable and working
@@ -74,6 +75,11 @@ function Test-Remote {
       "$(Split-Path -Leaf $wav) -> '$text'"
     }
   }
+  Test-Step 'LiveKit :7880' {
+    $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "http://$HostName`:7880/"
+    if ("$($r.Content)".Trim() -ne 'OK') { throw "HTTP $($r.StatusCode) body '$($r.Content)'" }
+    "HTTP $($r.StatusCode) $($r.Content)"
+  }
   Test-Step 'TTS synthesis :8082' {
     $voice = @((Invoke-RestMethod -TimeoutSec 10 "http://$HostName`:8082/health").voices)[0]
     $json = @{ model = 'tts'; input = 'Health check.'; voice = $voice; response_format = 'pcm' } | ConvertTo-Json -Compress
@@ -121,7 +127,7 @@ function Get-AcIndex([string]$Setting) {
 }
 
 function Test-Local {
-  foreach ($id in 'stt', 'tts', 'llm') {
+  foreach ($id in 'stt', 'tts', 'llm', 'livekit') {
     Test-Step "service local-llm-$id" {
       $s = Get-CimInstance Win32_Service -Filter "Name='local-llm-$id'"
       if (-not $s) { throw 'not installed' }

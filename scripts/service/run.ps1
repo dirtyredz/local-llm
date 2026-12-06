@@ -1,10 +1,12 @@
 <#
 .SYNOPSIS
-  Service entry point (WinSW runs this): start one of the three model services in the foreground.
+  Service entry point (WinSW runs this): start one of the local-llm services in the foreground.
 
 .DESCRIPTION
   Runs ON the box under the Windows service created by scripts\service\install.ps1. For -Service
-  stt | tts | llm it:
+  livekit it stops a stale livekit-server, sets LIVEKIT_KEYS from config\secrets\livekit.env (so no
+  secret sits in livekit\livekit.yaml) and runs bin\livekit\livekit-server.exe --config
+  livekit\livekit.yaml in the foreground. For -Service stt | tts | llm it:
     1. trims that service's per-launch logs to the newest -KeepLogs files;
     2. waits (up to -WaitSec, then starts anyway) for the previous service's /health so models load
        one after another at boot: STT (8081), then TTS (8082), then the LLM (8080);
@@ -20,7 +22,7 @@
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory)][ValidateSet('stt', 'tts', 'llm')][string]$Service,
+  [Parameter(Mandatory)][ValidateSet('stt', 'tts', 'llm', 'livekit')][string]$Service,
   [int]$WaitSec = 600,
   [int]$KeepLogs = 10,
   [switch]$DryRun,
@@ -75,7 +77,27 @@ function Stop-Stale([string]$StartScript) {
   }
 }
 
+function Invoke-LiveKit {
+  $exe = Join-Path $Root 'bin\livekit\livekit-server.exe'
+  $config = Join-Path $Root 'livekit\livekit.yaml'
+  $envFile = Join-Path $Root 'config\secrets\livekit.env'
+  foreach ($f in $exe, $config, $envFile) { if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (run scripts\livekit\install.ps1)" } }
+  foreach ($p in @(Get-Process livekit-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })) {
+    if ($DryRun) { Write-Log "DRY RUN: would stop stale livekit-server pid $($p.Id)"; continue }
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    Write-Log "stopped stale livekit-server pid $($p.Id)"
+  }
+  $line = @(Get-Content -LiteralPath $envFile | Where-Object { $_ -like 'LIVEKIT_KEYS=*' })
+  if ($line.Count -ne 1) { Complete-Run 1 "$envFile needs exactly one LIVEKIT_KEYS= line" }
+  if ($DryRun) { Write-Log "DRY RUN: would set LIVEKIT_KEYS from $envFile and run $exe --config $config"; return }
+  $env:LIVEKIT_KEYS = $line[0].Substring('LIVEKIT_KEYS='.Length).Trim('"')
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { & $exe --config $config 2>&1 | ForEach-Object { "$_" }; $code = [int]$LASTEXITCODE } finally { $ErrorActionPreference = $prev }
+  Complete-Run 2 "livekit-server exited with $code"
+}
+
 function Invoke-Main {
+  if ($Service -eq 'livekit') { Invoke-LiveKit; return }
   $s = $Services[$Service]
   $startScript = Join-Path $Root $s.Script
   if (-not (Test-Path -LiteralPath $startScript)) { Complete-Run 1 "missing $startScript" }
