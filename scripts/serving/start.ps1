@@ -17,6 +17,10 @@
 
 .PARAMETER NCpuMoe
   Layers whose MoE expert weights stay in system RAM (--n-cpu-moe). Lower = more on the GPU.
+.PARAMETER MoeCacheMib
+  GPU cache (MiB) for the RAM-resident experts (--moe-cache-mib); 0 = off.
+.PARAMETER Parallel
+  Server slots (-np). Above 1 the slots share one context (--kv-unified).
 .PARAMETER ListenAddress
   Comma-separated addresses to bind (llama-server --host). Default loopback only.
 .PARAMETER DryRun
@@ -27,6 +31,8 @@ param(
   [ValidateSet('UD-IQ4_NL', 'UD-IQ3_XXS')][string]$Quant = 'UD-IQ4_NL',
   [int]$NCpuMoe = 30,
   [int]$Context = 8192,
+  [int]$MoeCacheMib = 0,
+  [int]$Parallel = 1,
   [int]$Port = 8080,
   [string]$ListenAddress = '127.0.0.1',
   [string]$ModelAlias = 'qwen4-35b-a3b',
@@ -48,10 +54,15 @@ function Get-ServerArgs([string]$Server, [string]$Model) {
   # Voice-first profile: thinking off, Qwen's non-thinking sampling, everything resident in process
   # memory (no mmap, no lazy engram reads from disk) so a warm turn never waits on the SSD.
   $a = @('-m', $Model, '--alias', $ModelAlias, '--host', $ListenAddress, '--port', "$Port",
-    '-c', "$Context", '-np', '1', '-ngl', '999', '--n-cpu-moe', "$NCpuMoe", '-fa', 'on', '--fit', 'off',
+    '-c', "$Context", '-np', "$Parallel", '-ngl', '999', '--n-cpu-moe', "$NCpuMoe", '-fa', 'on', '--fit', 'off',
     '-ot', 'per_layer_token_embd=CPU', '--load-mode', 'none', '--lazy-mode', 'off', '--reasoning', 'off',
     '--temp', '0.7', '--top-p', '0.8', '--top-k', '20', '--min-p', '0.0', '--presence-penalty', '1.5',
     '--log-file', (Join-Path $Root "logs\llama-server-$(Get-Date -Format yyyyMMdd-HHmmss).log"))
+  if ($MoeCacheMib -gt 0) {
+    if ($help -notmatch '--moe-cache-mib') { throw 'pinned llama-server lacks --moe-cache-mib' }
+    $a += @('--moe-cache-mib', "$MoeCacheMib")
+  }
+  if ($Parallel -gt 1) { $a += '--kv-unified' }
   if ($help -match 'draft-mtp') { $a += @('--spec-type', 'draft-mtp', '--spec-draft-n-max', '2'); Write-Log 'MTP speculative decoding: on (draft-mtp, depth 2)' }
   else { Write-Log 'MTP speculative decoding: off (build does not list draft-mtp)' }
   return , $a
@@ -69,8 +80,8 @@ function Set-RootedEnvironment {
 
 function Start-Hidden {
   $self = Join-Path $Root 'scripts\serving\start.ps1'
-  $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Quant {1} -NCpuMoe {2} -Context {3} -Port {4} -ListenAddress "{5}" -ModelAlias {6} -Root "{7}"' -f `
-    $self, $Quant, $NCpuMoe, $Context, $Port, $ListenAddress, $ModelAlias, $Root
+  $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Quant {1} -NCpuMoe {2} -Context {3} -Port {4} -ListenAddress "{5}" -ModelAlias {6} -Root "{7}" -MoeCacheMib {8} -Parallel {9}' -f `
+    $self, $Quant, $NCpuMoe, $Context, $Port, $ListenAddress, $ModelAlias, $Root, $MoeCacheMib, $Parallel
   if ($DryRun) { Write-Log "DRY RUN: would launch hidden: $cmd"; return }
   $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $Root }
   if ($r.ReturnValue -ne 0) { throw "Win32_Process.Create returned $($r.ReturnValue)" }
@@ -93,7 +104,7 @@ function Invoke-Main {
     if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (run scripts\serving\install.ps1 -Quant $Quant)" }
   }
   if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) { Complete-Run 1 "port $Port is already in use (server running? Get-Process llama-server)" }
-  Write-Log "Start $ModelAlias ($Quant) n-cpu-moe=$NCpuMoe ctx=$Context on $ListenAddress`:$Port ($(if ($DryRun) { 'dry run' } elseif ($Background) { 'background' } else { 'foreground' }))"
+  Write-Log "Start $ModelAlias ($Quant) n-cpu-moe=$NCpuMoe moe-cache=$MoeCacheMib MiB ctx=$Context slots=$Parallel on $ListenAddress`:$Port ($(if ($DryRun) { 'dry run' } elseif ($Background) { 'background' } else { 'foreground' }))"
   if ($Background) { Start-Hidden; return }
   $argList = Get-ServerArgs $server $model
   if ($DryRun) { Write-Log "DRY RUN: would run in $Root`: $server $($argList -join ' ')"; return }
