@@ -116,7 +116,7 @@ Restart-Service local-llm-tts      # e.g. after changing a voice clip; Stop-Serv
 ```
 
 - Health (from devpc or the box): `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\health\check.ps1 [-SttWav <16 kHz mono wav>] [-HostName 127.0.0.1 -Local]`. Checks `/health` on all three plus one real LLM completion, STT transcription (skipped with a note when no WAV is found; default = newest `.tmp\**\*.16k.wav`) and TTS synthesis; `-Local` adds service state/account, GPU memory per process, power settings and that each server's executable and working directory are under `C:\local-llm\`.
-- Outside the root (Windows-managed): the service entries (`HKLM\SYSTEM\CurrentControlSet\Services\local-llm-*`) and their Service Control Manager events in the System event log. LocalService's profile (`C:\Windows\ServiceProfiles\LocalService`) is not used by the servers: every temp/cache path is set inside the root by `start.ps1`.
+- Outside the root (Windows-managed): the service entries (`HKLM\SYSTEM\CurrentControlSet\Services\local-llm-*`) and their Service Control Manager events in the System event log. LocalService's profile (`C:\Windows\ServiceProfiles\LocalService`) gets only PowerShell's own `ModuleAnalysisCache` / `StartupProfileData` (checked 2026-12-06); the servers write nothing there, every temp/cache path is set inside the root by `start.ps1`.
 
 ## Network pin and Tailscale (S1f, 2026-12-06)
 
