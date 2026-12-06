@@ -50,13 +50,13 @@ $WinswUrl = 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.
 $WinswSha256 = '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da'
 # Start order = boot load order (run.ps1 enforces it at boot by waiting on /health). LiveKit has no order.
 $AllServices = [ordered]@{
-  stt = @{ Port = 8081; Health = '/health'; Logs = 'logs\service'; Needs = 'scripts\voice\stt\start.ps1'
+  stt = @{ Port = 8081; Health = '/health'; Logs = 'logs\service'; Needs = 'scripts\voice\stt\start.ps1'; Manual = $false
     Name = 'local-llm STT (8081)'; Description = 'faster-whisper speech-to-text (WhisperLive ws + /v1/audio/transcriptions), C:\local-llm\stt' }
-  tts = @{ Port = 8082; Health = '/health'; Logs = 'logs\service'; Needs = 'scripts\voice\tts\start.ps1'
+  tts = @{ Port = 8082; Health = '/health'; Logs = 'logs\service'; Needs = 'scripts\voice\tts\start.ps1'; Manual = $false
     Name = 'local-llm TTS (8082)'; Description = 'XTTS-v2 streaming text-to-speech (/v1/audio/speech), C:\local-llm\tts' }
-  llm = @{ Port = 8080; Health = '/health'; Logs = 'logs\service'; Needs = 'scripts\serving\start.ps1'
+  llm = @{ Port = 8080; Health = '/health'; Logs = 'logs\service'; Needs = 'scripts\serving\start.ps1'; Manual = $false
     Name = 'local-llm LLM (8080)'; Description = 'llama-server Qwen4-35B-A3B (OpenAI /v1), C:\local-llm\bin' }
-  livekit = @{ Port = 7880; Health = '/'; Logs = 'livekit\logs'; Needs = 'bin\livekit\livekit-server.exe'
+  livekit = @{ Port = 7880; Health = '/'; Logs = 'livekit\logs'; Needs = 'bin\livekit\livekit-server.exe'; Manual = $false
     Name = 'local-llm LiveKit (7880)'; Description = 'livekit-server WebRTC SFU (ws 7880, ICE TCP 7881, UDP 50000-50100), C:\local-llm\livekit' }
   voice = @{ Port = 4390; Health = '/health'; Logs = 'voice-service\logs'; Needs = 'scripts\service\run.ps1'; Manual = $true
     Name = 'local-llm voice-service (4390)'; Description = 'Command Deck voice-service (python -m voice_service.main serve), C:\local-llm\voice-service' }
