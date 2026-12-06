@@ -164,7 +164,7 @@ def main():
     p.add_argument("--model-dir", help="engine model root (tts\\models)")
     p.add_argument("--voices-dir")
     p.add_argument("--max-sec-per-char", type=float, default=0.0,
-                   help="xtts only: stop a stream longer than 1.5 s + this x len(text) seconds (runaway cap; 0 = off)")
+                   help="xtts only: stop a stream longer than 0.6 s + this x len(text) seconds, faded out (runaway cap; 0 = off; one-word texts also have their own cap)")
     p.add_argument("--checkpoint", help="xtts only: fine-tune run folder or .pth to load instead of the stock weights")
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8082)

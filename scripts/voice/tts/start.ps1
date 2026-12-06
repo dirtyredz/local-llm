@@ -18,7 +18,7 @@
 .PARAMETER Engine
   xtts (XTTS-v2, default) or f5 (F5-TTS). Only one runs at a time (shared 16 GB VRAM).
 .PARAMETER MaxSecPerChar
-  xtts only: runaway cap, a stream is stopped after 1.5 s + this x text length seconds (0 = off, the default).
+  xtts only: runaway cap, a stream is stopped after 0.6 s + this x text length seconds, with a 40 ms fade (0 = off, the default).
 .PARAMETER Checkpoint
   xtts only: a fine-tune run folder (or best_model*.pth) loaded instead of the stock weights; pair with -Port
   (e.g. 8083) to test beside the live service. Default: stock model.

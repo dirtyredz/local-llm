@@ -72,12 +72,28 @@ class Engine:
         frame, sil_need = int(rate * 0.02), int(END_SILENCE_S * rate)
         gap_need = int(ONE_WORD_GAP_S * rate)
         started = False  # speech seen yet (leading silence does not count as a gap)
+        carry = np.zeros(0, dtype=np.float32)  # tail samples of the last chunk that did not fill a frame
         emitted, quiet = 0, 0  # samples sent; trailing samples below the silence level (carried across chunks)
         with torch.inference_mode():
             for chunk in self.model.inference_stream(text, self.language, gpt_cond_latent, speaker_embedding,
                                                      stream_chunk_size=self.stream_chunk_size,
                                                      enable_text_splitting=True, **extra):
                 audio = chunk.float().cpu().numpy().reshape(-1)
+                # End-of-speech guard: after a long enough silence once the text should be spoken, the model has
+                # missed its stop token and would babble on; the silence is dropped and the stream ends.
+                buf = np.concatenate([carry, audio])  # frames span chunk edges; `base` = carried samples in buf
+                base = len(carry)
+                for k in range(0, len(buf) - frame + 1, frame):
+                    is_quiet = float(np.sqrt(np.mean(buf[k:k + frame] ** 2))) < SILENCE_RMS
+                    started = started or not is_quiet
+                    quiet = quiet + frame if is_quiet else 0
+                    if (single and started and quiet >= gap_need) or (
+                            quiet >= sil_need and (emitted - base + k + frame) / rate >= min_end_s):
+                        log.info("end-of-speech guard: %d chars, stopped after %.1f s (silence %.2f s)",
+                                 len(text), (emitted - base + k + frame - quiet) / rate, quiet / rate)
+                        yield audio[:max(k + frame - quiet - base, 0)]
+                        return
+                carry = buf[len(buf) // frame * frame:]
                 if cap is not None and (emitted + len(audio)) / rate > cap:  # cut at the cap, fading out: no click
                     keep = max(int(cap * rate) - emitted, 0)
                     audio = audio[:keep].copy()
@@ -88,17 +104,5 @@ class Engine:
                                 len(text), cap, int(FADE_S * 1000))
                     yield audio
                     return
-                # End-of-speech guard: after a long enough silence once the text should be spoken, the model has
-                # missed its stop token and would babble on; the silence is dropped and the stream ends.
-                for k in range(0, len(audio) - frame + 1, frame):
-                    is_quiet = float(np.sqrt(np.mean(audio[k:k + frame] ** 2))) < SILENCE_RMS
-                    started = started or not is_quiet
-                    quiet = quiet + frame if is_quiet else 0
-                    if (single and started and quiet >= gap_need) or (
-                            quiet >= sil_need and (emitted + k + frame) / rate >= min_end_s):
-                        log.info("end-of-speech guard: %d chars, stopped after %.1f s (silence %.2f s)",
-                                 len(text), (emitted + k + frame - quiet) / rate, quiet / rate)
-                        yield audio[:max(k + frame - quiet, 0)]
-                        return
                 yield audio
                 emitted += len(audio)
