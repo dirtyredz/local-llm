@@ -9,7 +9,7 @@
   livekit\livekit.yaml in the foreground. For -Service voice it runs voice-service\venv\Scripts\python.exe -m
   voice_service.main serve (cwd voice-service\, VOICE_ENV_FILES = voice-service\voice.env; secrets\voice.env;
   secrets\livekit.env) and exits 1 with a clear message while the Command Deck deploy has not put the venv there.
-  For -Service stt | tts | llm it:
+  For -Service stt | tts | llm it (tts adds -Checkpoint tts\models\skippy-ft -MaxSecPerChar 0.15 when its best_model.pth exists, else zero-shot):
     1. trims that service's per-launch logs to the newest -KeepLogs files;
     2. waits (up to -WaitSec, then starts anyway) for the previous service's /health so models load
        one after another at boot: STT (8081), then TTS (8082), then the LLM (8080);
@@ -124,7 +124,14 @@ function Invoke-Main {
   Remove-OldLogs $s.Logs
   if ($s.After) { Wait-Health $s.After }
   Stop-Stale $startScript
-  $flags = $s.Args
+  $flags = $s.Args.Clone()
+  if ($Service -eq 'tts') {
+    $ft = Join-Path $Root 'tts\models\skippy-ft'
+    if (Test-Path -LiteralPath (Join-Path $ft 'best_model.pth')) {
+      $flags.Checkpoint = $ft; $flags.MaxSecPerChar = 0.15
+      Write-Log "tts mode: fine-tune ($ft, MaxSecPerChar 0.15)"
+    } else { Write-Log "tts mode: zero-shot clone (no $ft\best_model.pth)" }
+  }
   if ($DryRun) { Write-Log "DRY RUN: would run $startScript $(($flags.GetEnumerator() | ForEach-Object { "-$($_.Key) $($_.Value)" }) -join ' ') -Root $Root"; return }
   & $startScript @flags -Root $Root
   $code = [int]$LASTEXITCODE
