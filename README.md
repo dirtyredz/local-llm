@@ -127,6 +127,23 @@ Target (ElevenLabs parity): first audio < ~500 ms after any idle gap. `node scri
 - A keep-warm can hold the GPU lock when a real request arrives (seen once: 156 ms waiting).
 - Persistence: keep-warm via `run.ps1` (`KeepWarmS = 5; KeepWarmFull`). The clock lock needs admin (LocalService gets "does not have permission") and resets on reboot, so `scripts\service\gpu-clock.ps1` (admin, `-DryRun`) applies it and registers the startup task `local-llm-gpu-clock` (SYSTEM, runs `nvidia-smi -lgc 1500,3165`). Undo: `gpu-clock.ps1 -Undo` (`nvidia-smi -rgc` + removes the task). No driver-global setting (power mode, NVIDIA "prefer maximum performance") was changed. Pre-S2 TTS scripts kept on the box as `scripts\tts\*.pre-s2`.
 
+### Combined benchmark: voice during coding (S2, 2026-12-06)
+
+`scripts\benchmark\run.ps1` from devpc (3 runs each, all three services warm, keep-warm 5 s + clock floor on), STT clip `ref_06s` (5.87 s), TTS 77-char sentence, LLM = 600-token coding generation (`llm.mjs` on `run.ps1`). Results: devpc `.tmp\benchmark\20261206-044410\`.
+
+| Metric | Voice idle | Voice during a 600-token LLM generation |
+|---|---|---|
+| TTS first audio, client ms | 206, 248, 252 (median 248) | 698, 505, 331 (median 505) |
+| TTS first chunk, server ms (waiting for GPU lock) | 156, 218, 219 (0, 0, 63) | 671 (140), 469 (0), 297 (0) |
+| STT final after END_OF_AUDIO s | 0.245, 0.414, 0.469 (median 0.414) | 0.457, 0.444, 0.325 (median 0.444) |
+| STT REST wall s (5.87 s clip) | median 0.229 | median 0.330 |
+| LLM generation tok/s | alone 49.2, 56.0, 55.0 (median 55.0) | with voice 49.9, 47.9, 48.6 (median 48.6, -12%) |
+
+- GPU memory with all three warm: 13138 / 16376 MiB used (incl. desktop), ~3.2 GB free: the Amendment 3 budget holds.
+- LLM prompt processing: 759 tok/s on a 1729-token cold prompt; later runs reuse the prompt cache (4 new tokens), so the overlap measured is generation only. Overlap held for TTS in all 3 runs; for STT in 2 of 3 (run 1's LLM finished first).
+- Bars under load: **STT meets its bar** (final ~0.44 s, same as idle; idle spread is Wi-Fi). **TTS misses**: compute 297-671 ms vs ~200 idle; the network was only ~30 ms. A keep-warm that fired between runs added 140 ms of lock wait to the worst one.
+- Queue vs yield (Amendment 3), recommendation only, gate not built: keep **queue** (coding on one slot, never preempted) as long as voice and coding rarely overlap, since the cost is ~+300 ms on TTS first audio only while a generation is running and -12% LLM tok/s. If Command Deck will run coding jobs during voice sessions, **yield is needed**, but the Amendment 3 request gate (coding waits while voice is busy) only stops NEW coding requests; a generation already running still contends. The gate would have to cancel the in-flight generation and resume it afterwards (the prompt cache makes the re-prompt cheap) to protect the TTS bar. Cheap first step either way: skip the TTS keep-warm while the LLM is generating (it only adds lock waits then; the GPU is already clocked up).
+
 ## Boot services (S3, 2026-12-06)
 
 - Three Windows services, all **Automatic (delayed start)**, running as **NT AUTHORITY\LocalService** (no password; verified to run CUDA inference on the RTX 4080): `local-llm-stt` (8081), `local-llm-tts` (8082), `local-llm-llm` (8080). Nobody needs to log in.
