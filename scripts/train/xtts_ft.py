@@ -2,14 +2,35 @@
 
 usage: python xtts_ft.py --check
        python xtts_ft.py --data <dir with metadata_train.csv/metadata_eval.csv> --base <XTTS-v2 dir> --out <dir>
-                         [--epochs 6] [--batch 2] [--grad-accum 126] [--max-audio-seconds 15]
+                         [--epochs 6] [--batch 2] [--grad-accum 126] [--max-audio-seconds 15] [--save-each-epoch]
 The recipe downloads the base model into <out>/run/training/XTTS_v2.0_original_model_files unless the
 files are already there; we copy them from --base so nothing is fetched. CSVs: header audio_file|text|speaker_name,
-audio_file relative to --data. Prints one JSON line: output folder, seconds, peak VRAM.
+audio_file relative to --data. --save-each-epoch keeps a Trainer checkpoint_<step>.pth after every epoch and prints
+"[epoch-done] <n> <step> <seconds since start>" (run-xtts-ft.ps1 reads those). Prints one JSON line: output folder, seconds, peak VRAM.
 """
 import argparse, json, os, shutil, sys, time
 
 BASE_FILES = ("config.json", "dvae.pth", "mel_stats.pth", "model.pth", "vocab.json")
+
+
+def patch_epoch_checkpoints(t0):
+    """Wrap Trainer.train_epoch: after each epoch keep a checkpoint (pruning off) and print a timing line."""
+    from trainer import Trainer
+    original, done = Trainer.train_epoch, [0]
+
+    def train_epoch(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        done[0] += 1
+        step = getattr(self, "total_steps_done", -1)
+        try:
+            self.config.save_n_checkpoints = 999
+            self.save_checkpoint()
+        except Exception as exc:  # a checkpoint problem must not kill the run
+            print(f"[epoch-checkpoint-failed] {exc}", flush=True)
+        print(f"[epoch-done] {done[0]} {step} {time.time() - t0:.1f}", flush=True)
+        return result
+
+    Trainer.train_epoch = train_epoch
 
 
 def main():
@@ -21,6 +42,7 @@ def main():
     p.add_argument("--grad-accum", type=int, default=126)
     p.add_argument("--max-audio-seconds", type=float, default=15.0)
     p.add_argument("--language", default="en")
+    p.add_argument("--save-each-epoch", action="store_true")
     p.add_argument("--train-csv", default="metadata_train.csv"); p.add_argument("--eval-csv", default="metadata_eval.csv")
     a = p.parse_args()
 
@@ -38,6 +60,8 @@ def main():
     for f in BASE_FILES:
         if not os.path.isfile(os.path.join(files_dir, f)): shutil.copy2(os.path.join(a.base, f), files_dir)
     t0 = time.time()
+    if a.save_each_epoch:
+        patch_epoch_checkpoints(t0)
     torch.cuda.reset_peak_memory_stats()
     _, _, _, trainer_out, speaker_ref = train_gpt(
         a.language, a.epochs, a.batch, a.grad_accum,
