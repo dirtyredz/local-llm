@@ -19,7 +19,7 @@ docs/plans/2026-12-05-local-voice-stack.md).
   from pkgs.tailscale.com, kept in `C:\local-llm\downloads\tailscale\`; the install itself lands in
   `C:\Program Files\Tailscale\` (unavoidable). The service starts automatically at boot; node name
   `gpubox`; `tailscale up --unattended` ran in the background (output `C:\local-llm\logs\tailscale-up.log`,
-  holds the login URL until someone signs in once). No exit node, no subnet routing. winget's source was
+  login approved by the owner 2026-12-06; tailnet IP 192.0.2.30, direct 16 ms from devpc). No exit node, no subnet routing. winget's source was
   broken on this box (0x8a15000f), hence the direct MSI.
 - **Firewall:** one extra rule, `local-llm tailnet`: inbound TCP 8080, 8081, 8082 from `100.64.0.0/10`
   (all profiles). The LAN rules `local-llm TCP <port>` are unchanged.
