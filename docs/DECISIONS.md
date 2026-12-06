@@ -37,3 +37,4 @@
 - **Thinking off by default for coding clients:** off answered a coding question in 5.6 s; on exhausted 4000 tokens without an answer. Clients can opt in per request.
 - **Tool calling:** OpenAI `tools`/`tool_calls` work with the build's default Jinja template; no flag added.
 - **Clients:** OpenAI-compatible ones (Continue, Aider, opencode, OpenAI SDKs). Claude Code not supported even though llama-server answers `/v1/messages` (untested; its prompt would eat much of the 32k).
+- **S6 fine-tunes XTTS-v2, not F5 (2026-12-06):** F5 clones closer but its first audio is ~1 s vs ~180 ms, so it cannot be the live voice-call engine. Training runs in a bounded window with the LLM and TTS stopped (needs ~13 GiB of the 16 GiB card).
