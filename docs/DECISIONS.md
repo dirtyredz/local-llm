@@ -1,3 +1,11 @@
 # DECISIONS
 
-_Seeded at onboarding; fill as the project grows._
+## 2026-12-06 — S1: llama-server + Qwen4-35B-A3B, voice-sized, LAN-only
+
+- **Stack:** llama.cpp `llama-server`, pinned release `b13024` (Windows CUDA 12.4 zip + cudart zip, SHA-256 pinned in `scripts/serving/install.ps1`). CUDA 12.4 rather than 13.5 because the box's driver 560.94 supports CUDA 12.6. Ollama dropped: no per-layer expert offload control.
+- **Model:** `unsloth/Qwen4-35B-A3B-GGUF` `UD-IQ4_NL` pinned to HF commit `85a5118` (fallback `UD-IQ3_XXS`, same engram table). Experts of the first N layers stay in system RAM (`--n-cpu-moe N`); everything else on the GPU.
+- **Role:** after the 2026-12-06 priority changes the brain stays Claude; this endpoint is an optional fast-path/fallback. So S1 does no latency tuning: N is chosen to leave ~6-7 GB VRAM for STT (8081) and TTS (8082), not to maximise speed.
+- **Voice profile:** thinking off, 1 slot, ctx 8192, MTP speculative decoding depth 2 (the pinned build lists `draft-mtp`), model fully resident (`--load-mode none --lazy-mode off`), Qwen's non-thinking sampling.
+- **Network:** port 8080, firewall allow only from 192.0.2.0/24 to 192.0.2.10; no auth (trusted LAN). Bound to `127.0.0.1,192.0.2.10` only.
+- **Not done on purpose:** no "Nvidia FP16 unlock", no driver install or driver-setting change (CUDA sysmem fallback left at default), no boot service yet (S3).
+- **Untried speed lever for S2:** `--moe-cache-mib` (GPU cache for RAM-resident experts; Unsloth reports ~2x decode on 16 GB cards). It spends VRAM, so it competes with the STT/TTS budget.
