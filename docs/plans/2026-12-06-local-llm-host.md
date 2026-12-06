@@ -35,6 +35,13 @@ Goal now: gpubox hosts the whole local voice stack (STT + LLM brain + TTS) so it
 - **Reference clips:** `scripts/voices/prepare-clips.ps1` picks 6 s / 10 s / 20 s reference clips with transcripts + a ~5 min comparison set, copied to `C:\local-llm\voices\`. Audio never committed.
 - **Agreed with CD lead (command-deck-9f):** ports 8080/8081/8082, GET /health each, one TTS resident at a time; STT input 16 kHz mono PCM s16le over ws (and 16 kHz mono WAV for POST /v1/audio/transcriptions); TTS output raw PCM s16le 24 kHz mono streamed, real rate declared in a response header; CD sends only a `voice` id, the box owns the reference files; CD adds `VOICE_STT_URL` / `VOICE_TTS_URL` env vars. If a TTS candidate's native rate differs, resample server-side to 24 kHz or declare the rate.
 
+## Amendment 3 2026-12-06 (owner ask via Skippy): gpubox also handles coding jobs
+
+- New owner ask (row 4 below). Order stays: S1 wrap-up -> S1b STT -> S1c TTS -> **S1d coding endpoint** -> S2 combined benchmark -> S3 boot services. build-host's Ollama is being retired, so gpubox is the only local LLM host; CD later repoints its "local" engine at the coding endpoint.
+- **S1d:** keep `llama-server` (Qwen4-35B-A3B, 8080, OpenAI-compatible) as the coding endpoint: tune context (>= 16k for code, measure KV cost), `--n-cpu-moe` for tok/s within a fixed VRAM budget, MTP if supported; one real coding task from a repo answered from devpc; report tok/s and prompt-processing speed.
+- **VRAM budget:** STT + TTS always fit: LLM weights + KV capped at about 9 GB, STT ~1-2 GB, TTS ~3-5 GB, ~1 GB headroom; verify with all three warm via nvidia-smi.
+- **Queue vs yield (decided on data in S2, prototype default now):** the voice path does not call this LLM (brain is Claude), so contention is GPU compute and memory bandwidth only. Default = coding jobs run on one slot and are never preempted; S2 measures STT final latency and TTS first-audio while a coding generation runs. If voice misses its bars under load, add a small gate: coding requests wait while STT/TTS report busy (voice yields nothing, coding yields), implemented as a tiny proxy in front of 8080, not a framework.
+
 ## Owner asks (verbatim)
 
 | # | Owner's words (verbatim, with source) | Slice | Real-data acceptance check | Status |
@@ -42,6 +49,7 @@ Goal now: gpubox hosts the whole local voice stack (STT + LLM brain + TTS) so it
 | 1 | "make sure it doesnt hibernate on you" — brief | S1, S3 | Actual box retains disabled sleep, hibernate and hybrid sleep, plus maximum-performance Wi-Fi settings, after installation, reboot and an idle interval exceeding its former sleep timeout. Endpoint still answers from devpc. | kept |
 | 2 | "Make sure were working in a specific directory" — brief | S1–S4 | Inspect actual process working directories, downloaded binaries, model store, configuration, temporary files and logs: project-controlled files remain beneath `C:\local-llm\`; unavoidable Windows-managed locations are recorded in README. | kept |
 | 3 | "a new qwen local model dropped that i want to leverage, it has quints ... which allows running part of it inside ram vs the gpu" — owner via Skippy | S1, S2 | Qwen4-35B-A3B GGUF actually serving from llama-server with experts offloaded to system RAM (`--n-cpu-moe`), answering from devpc; measured tok/s and VRAM/RAM split reported. | kept |
+| 4 | "Ill want gpubox model to handle coding jobs if needed. ontop of handling voice" — owner via Skippy | S1d, S2 | A real repo coding task answered from devpc via 8080 while STT/TTS stay resident; voice latency bars still met during a coding generation (or the gate is added). | kept |
 
 ## Goal
 
