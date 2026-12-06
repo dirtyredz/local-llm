@@ -27,3 +27,13 @@
 - **Same flags as the manual launch:** the services call the existing `start.ps1` files; the LLM stays bound to `127.0.0.1,192.0.2.10` (so the tailnet rule reaches 8081/8082, not 8080).
 - _Superseded 2026-12-06 (S2):_ the LLM now binds `0.0.0.0` so the tailnet reaches 8080 too; see the S2 entry.
 - **TTS keep-warm in `server.py`** (not a sidecar): it already owns the GPU lock, so the warm-up is skipped while a request synthesises; a request arriving mid-warm-up waits for one first chunk (~0.2 s, ~1% of the time).
+
+## 2026-12-06 — S1d: one LLM for coding and voice
+
+- **Profile:** ctx 32768 (was 8192), `--n-cpu-moe 31` (was 30), 1 slot, thinking off, MTP on, `--moe-cache-mib` off; same in `start.ps1` defaults and the `local-llm-llm` service args. LLM 8.9 GB VRAM (inside the ~9 GB budget), card 13.7 GB with STT + TTS warm (under the 15 GB cap). Sweep table: README "Coding endpoint".
+- **Why 31 at 32k, not 30 at 32k:** 30 is ~3% faster but 9.36 GB, over the LLM budget; coding needs the context more than the 2 tok/s. Context is cheap on this hybrid model (16k -> 32k: +564 MiB).
+- **`--moe-cache-mib` off:** measured 20% slower decode at 512 MiB.
+- **1 slot, queue:** `--parallel 2` fits (+100 MiB) but halves each request's speed; a second coding request waits. Voice bars still hold during a coding generation (TTS first audio median 401 ms, STT final 0.31 s).
+- **Thinking off by default for coding clients:** off answered a coding question in 5.6 s; on exhausted 4000 tokens without an answer. Clients can opt in per request.
+- **Tool calling:** OpenAI `tools`/`tool_calls` work with the build's default Jinja template; no flag added.
+- **Clients:** OpenAI-compatible ones (Continue, Aider, opencode, OpenAI SDKs). Claude Code not supported even though llama-server answers `/v1/messages` (untested; its prompt would eat much of the 32k).

@@ -17,7 +17,7 @@ it is sized to leave GPU room for STT (port 8081) and TTS (port 8082).
 | URL | `http://192.0.2.10:8080/v1` (chat: `/v1/chat/completions`, health: `/health`) |
 | Model id | `qwen4-35b-a3b` (unsloth/Qwen4-35B-A3B-GGUF `UD-IQ4_NL`, HF commit `85a5118`) |
 | Server | llama.cpp `llama-server` b13024, Windows CUDA 12.4 build + cudart (`C:\local-llm\bin\llama-b13024\`) |
-| Profile | ctx 8192, 1 slot, thinking off, `-ngl 999 --n-cpu-moe N` (N = layers whose experts stay in RAM), `-fa on`, MTP speculative decoding (`--spec-type draft-mtp --spec-draft-n-max 2`), engram table in RAM, no mmap |
+| Profile | ctx 32768, 1 slot, thinking off, `-ngl 999 --n-cpu-moe 31` (layers whose experts stay in RAM, of 40), `-fa on`, MTP speculative decoding (`--spec-type draft-mtp --spec-draft-n-max 2`), engram table in RAM, no mmap |
 | Firewall | inbound allow `local-llm TCP 8080`: local 192.0.2.10, remote 192.0.2.0/24 only |
 | Auth | none: the LAN subnet is the trust boundary |
 
@@ -61,6 +61,67 @@ outside the root: the firewall rule (Windows Firewall store), the power-plan val
 adapter's power setting (registry/WMI), and the NVIDIA driver itself (not installed or changed by
 this project). CUDA sysmem fallback is left at the driver default; llama.cpp places tensors explicitly
 (`--fit off`, `--n-cpu-moe`), so it is not relied on.
+
+## Coding endpoint (S1d, 2026-12-06)
+
+The same llama-server on 8080 serves coding clients alongside voice (STT + TTS stay resident).
+
+### Client recipe
+
+| Setting | Value |
+|---|---|
+| Base URL (OpenAI-compatible) | `http://192.0.2.10:8080/v1` (tailnet: `http://192.0.2.30:8080/v1`) |
+| API key | none; clients that insist on one: any string (e.g. `sk-local`) |
+| Model id | `qwen4-35b-a3b` |
+| Context | 32768 tokens (prompt + output) for the one request being served |
+| Sampling (server defaults, Qwen card non-thinking: verified 2026-12-06) | temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5, repetition_penalty 1.0. Clients that send their own values override these; leave them unset or set exactly these. |
+| Thinking | off by default. Per request: `"chat_template_kwargs": {"enable_thinking": true}` (card: thinking sampling temperature 1.0, top_p 0.95, top_k 20, presence_penalty 0) |
+| Tool calling | OpenAI `tools` / `tool_calls` work as-is (llama-server's Jinja chat template is on by default in b13024; no extra flag) |
+| Queue | 1 slot: a second request waits until the first finishes (it is not rejected) |
+
+Clients that work through an OpenAI-compatible base URL: **Continue** (VS Code / JetBrains: provider `openai`, `apiBase` above, model above), **Aider** (`aider --openai-api-base http://192.0.2.10:8080/v1 --openai-api-key sk-local --model openai/qwen4-35b-a3b`), **opencode** (custom provider with `@ai-sdk/openai-compatible`, `baseURL` above), and any OpenAI SDK. **Claude Code is not a supported client:** llama-server does answer the Anthropic `/v1/messages` shape (checked with one request), but Claude Code's own system prompt and tool list take a large share of the 32k context and it was not tested; use it with Claude.
+
+```
+curl -N http://192.0.2.10:8080/v1/chat/completions -H "Content-Type: application/json" -d '{
+  "model": "qwen4-35b-a3b", "stream": true, "max_tokens": 800,
+  "temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5,
+  "messages": [{"role": "user", "content": "Write a PowerShell function that retries a web request 3 times with backoff."}]}'
+```
+
+### Tuning sweep (2026-12-06)
+
+`scripts\benchmark\llm-sweep.ps1` on the box (copy with `scp ... scripts/benchmark/llm-sweep.ps1 ...:C:/local-llm/scripts/benchmark/`; run `llm-sweep.ps1 -StopService -Settings 31/32768/0/1,30/16384/0/1`, settings = n-cpu-moe/ctx/moe-cache MiB/slots; it stops `local-llm-llm`, runs each setting on 127.0.0.1:8090 for ~70 s, and always starts the service again; the LLM is down for the whole sweep, voice is not). Prompt: `service/install.ps1` + `livekit/install.ps1` + an edit request = 6981 tokens, `cache_prompt` off, max_tokens 600 (all 600 generated), MTP on, 3 runs each; STT + TTS resident. VRAM: llama-server dedicated (Windows GPU counter); card = nvidia-smi total with all services.
+
+| `--n-cpu-moe` | ctx | moe-cache MiB | LLM VRAM MiB | card MiB | prompt tok/s (median) | gen tok/s (3 runs) | median |
+|---|---|---|---|---|---|---|---|
+| 30 | 8192 | 0 | 8577 | 13362 | 878 | 60.8, 61.8, 61.6 | 61.6 |
+| 30 | 16384 | 0 | 8799 | 13582 | 881 | 62.3, 62.6, 61.2 | 62.3 |
+| 30 | 32768 | 0 | 9363 | 14142 | 878 | 61.7, 61.1, 62.3 | 61.7 |
+| 30 | 16384 | 512 | 9311 | 14098 | 842 | 49.7, 49.2, 50.1 | 49.7 |
+| **31** | **32768** | 0 | **8900** | **13678** | 853 | 59.6, 59.9, 60.4 | **59.9** |
+| 33 | 32768 | 0 | 7973 | 12750 | 806 | 55.6, 57.5, 57.7 | 57.5 |
+| 28 | 16384 | 0 | 9725 | 14510 | 935 | 64.6, 64.7, 63.3 | 64.6 |
+| 26 | 16384 | 0 | 10651 | 15440 | 995 | 68.2, 67.3, 68.0 | 68.0 |
+
+- **Chosen: `--n-cpu-moe 31`, ctx 32768** (8.9 GB, inside the ~9 GB LLM budget; card 13.7 GB of 16, under the 15 GB cap). Context is cheap on this hybrid model: 8k -> 16k costs 222 MiB, 16k -> 32k 564 MiB. One expert layer moved to the GPU costs ~463 MiB and gains ~1-2 tok/s; N=30 at 32k is 3% faster but 150 MiB over the LLM budget.
+- **`--moe-cache-mib` 512 made decode ~20% slower** (49.7 vs 62.3) and costs VRAM: off.
+- **`--parallel 2`** (32k shared, `--kv-unified`, N=31, 4270-token prompt): +100 MiB (9000 MiB). One request alone 55.4 tok/s; two at once 34.6 + 34.0 tok/s (aggregate 68.6, +24%) and prompt processing halves per request. Kept at **1 slot**: each coding job finishes faster, and a second concurrent generation would add more GPU contention for voice.
+- **Thinking off vs on** (`scripts/benchmark/coding-probe.mjs --mode think`, a PowerShell StrictMode question, max_tokens 4000): off answered correctly in 5.6 s (256 tokens); on spent all 4000 tokens reasoning (80 s) and returned no answer. Thinking off stays the default; turn it on per request only with a large max_tokens budget.
+- **Tool calling** (`coding-probe.mjs --mode tools`): the model returned `finish_reason: tool_calls` with `get_file {"path":"serving/start.ps1"}`, and after the tool result answered correctly (port 8080, `--reasoning off`). No `--jinja` flag needed (default on).
+
+### Voice during coding, re-run with the S1d profile (2026-12-06)
+
+Deployed (`local-llm-llm` restarted 05:20:15 -> healthy 05:20:25 CT, 10 s) and re-ran `scripts\benchmark\run.ps1` (3 runs, same clip/sentence/prompt as S2). Results: devpc `.tmp\benchmark\20261206-052215\`.
+
+| Metric | S2 (N=30, 8k) | S1d (N=31, 32k) |
+|---|---|---|
+| GPU memory, all three warm | 13138 MiB | 13708 MiB |
+| TTS first audio during generation, median (max) | 505 (698) ms | 401 (415) ms |
+| STT final after END_OF_AUDIO during generation, median (max) | 0.444 (0.457) s | 0.311 (0.376) s |
+| LLM gen tok/s alone, median | 55.0 | 50.3 |
+| LLM gen tok/s with voice, median | 48.6 | 45.2 |
+
+Voice is no worse (both medians better; the spread is Wi-Fi and keep-warm timing, so read them as "same"). LLM decode in this test is ~7% lower than S2: about 3% is N=31 (sweep above), the rest is run-to-run MTP acceptance on this short prompt (S2 alone ranged 49-56). The sweep's 6981-token prompt is the better speed reference.
 
 ## Speech-to-text (STT, port 8081)
 
