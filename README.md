@@ -28,7 +28,7 @@ Measured S1 numbers: see `docs/DECISIONS.md` (2026-12-06 entry).
 From devpc (repo root), copy scripts to the box:
 
 ```
-scp -r scripts/host scripts/serving scripts/network user@192.0.2.10:C:/local-llm/scripts/
+scp -r scripts/host scripts/serving scripts/network scripts/stt scripts/tts scripts/service scripts/health user@192.0.2.10:C:/local-llm/scripts/
 ```
 
 On the box (`ssh ...` then), each script takes `-DryRun` and ends `OK` / `FAILED (exit N)`; logs in `C:\local-llm\logs\`:
@@ -43,9 +43,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\serving
 `start.ps1` without `-Background` runs the server in the current console (Ctrl+C stops it).
 `-Background` launches it hidden through WMI so it outlives the SSH session, then waits for `/health`.
 
-**Stop the server:** `Get-Process llama-server | Stop-Process` (on the box, or
-`ssh user@192.0.2.10 "Get-Process llama-server | Stop-Process"`).
-It does not start at boot yet (S3).
+Since S3 the LLM, STT and TTS run as boot services (see "Boot services" below); the manual
+`start.ps1` launches are for debugging with the services stopped.
 
 Quick test from devpc:
 
@@ -98,6 +97,26 @@ this project). CUDA sysmem fallback is left at the driver default; llama.cpp pla
 
   Clone check (cosine similarity of XTTS speaker embeddings vs the reference; 58 built-in non-clone XTTS voices score max 0.525, median 0.181): XTTS outputs 0.76-0.77, F5 outputs 0.83-0.88 for sentences >= 4 s (both ~0.49 for the 1 s sentence, too short to score). The voice-quality verdict is the owner's blinded A/B.
 - Outside the root (Windows-managed): the firewall rule; GPU shader cache `%LOCALAPPDATA%\D3DSCache` (driver). `uv python install` runs with `--no-registry`.
+
+## Boot services (S3, 2026-12-06)
+
+- Three Windows services, all **Automatic (delayed start)**, running as **NT AUTHORITY\LocalService** (no password; verified to run CUDA inference on the RTX 4080): `local-llm-stt` (8081), `local-llm-tts` (8082), `local-llm-llm` (8080). Nobody needs to log in.
+- Wrapper: WinSW v2.12.0 (`WinSW-x64.exe`, SHA-256 `05b82d46...b3a0da`, kept in `C:\local-llm\downloads\winsw\`), copied per service to `C:\local-llm\bin\winsw\local-llm-<svc>.exe` with its generated `.xml`.
+- Each service runs `scripts\service\run.ps1 -Service <svc>`: trims old per-launch logs (newest 10 kept), waits for the previous service's `/health` (boot load order STT -> TTS -> LLM, so the models load one at a time), stops any stale instance, then runs the area's `start.ps1` in the foreground with the same flags as the old manual launch.
+- Recovery: restart 10 s after a failure, at most 3 times per hour (then it stays stopped until the next hour or a manual start). Tested: killing the STT interpreter brought it back healthy in 13 s.
+- TTS keep-warm: after 15 s without a request the TTS service synthesises "Okay." up to its first chunk (discarded) so the next request does not pay the idle penalty (`server.py --keep-warm-s`, 0 = off).
+- Logs: wrapper stdout/stderr `C:\local-llm\logs\service\local-llm-<svc>.{out,err,wrapper}.log` (rolled at 10 MB, 5 kept); per-launch logs as before (`logs\llama-server-*.log`, `logs\serving-start-*.log`, `stt\logs\`, `tts\logs\`, newest 10 kept).
+- Commands (on the box, from any directory; each takes `-DryRun` and ends `OK` / `FAILED (exit N)`). Copy scripts first: `scp -r scripts/service scripts/health user@192.0.2.10:C:/local-llm/scripts/`.
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\install.ps1        # stops manual instances, (re)registers, starts, waits for health
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\uninstall.ps1      # rollback: stop + delete the services
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\uninstall.ps1 -StartManual   # rollback to the pre-S3 hidden manual launch
+Restart-Service local-llm-tts      # e.g. after changing a voice clip; Stop-Service / Start-Service likewise
+```
+
+- Health (from devpc or the box): `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\health\check.ps1 [-SttWav <16 kHz mono wav>] [-HostName 127.0.0.1 -Local]`. Checks `/health` on all three plus one real LLM completion, STT transcription (skipped with a note when no WAV is found; default = newest `.tmp\**\*.16k.wav`) and TTS synthesis; `-Local` adds service state/account, GPU memory per process, power settings and that each server's executable and working directory are under `C:\local-llm\`.
+- Outside the root (Windows-managed): the service entries (`HKLM\SYSTEM\CurrentControlSet\Services\local-llm-*`) and their Service Control Manager events in the System event log. LocalService's profile (`C:\Windows\ServiceProfiles\LocalService`) is not used by the servers: every temp/cache path is set inside the root by `start.ps1`.
 
 ## Network pin and Tailscale (S1f, 2026-12-06)
 
