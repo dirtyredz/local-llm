@@ -330,15 +330,17 @@ Set the rooted environment in the shell first (the installers set the same): `$e
 
 ### S6: Skippy voice fine-tune experiment (tooling 2026-12-06, not yet run)
 
-Plan: `docs/plans/2026-12-06-skippy-voice-finetune.md`. Copy `scripts	rain`, `scriptsoice	ts`, `scriptsoiceoices` to `C:\local-llm\scripts\...` first. Run each step with `-DryRun` first. All logs in `train\logs\`.
+Plan: `docs/plans/2026-12-06-skippy-voice-finetune.md`. Copy `scripts\train`, `scripts\voice\tts`, `scripts\voice\voices` to `C:\local-llm\scripts\...` first. Run each step with `-DryRun` first. Logs in `train\logs\`.
 
-1. **Transcript spot-check** (no listening; needs a Whisper model different from the STT service's, e.g. a large-v3 / medium.en CTranslate2 dir under `stt\models`; GPU is fine beside the STT service, `--device cpu` if not):
-   `C:\local-llm\sttenv\Scripts\python.exe -I C:\local-llm\scripts	rain\check-transcripts.py --data C:\local-llm	rain\data\skippy --model C:\local-llm\stt\models\<other-model> --threshold 0.15`
+1. **Transcript spot-check** (no listening; needs a Whisper model different from the STT service's, e.g. a large-v3 / medium.en CTranslate2 dir under `stt\models`; `--device cpu` if the GPU is short):
+   `C:\local-llm\stt\venv\Scripts\python.exe -I C:\local-llm\scripts\train\check-transcripts.py --data C:\local-llm\train\data\skippy --model C:\local-llm\stt\models\<other-model> --threshold 0.15`
    Writes `mismatches.csv` + `transcript-check.csv` into the data dir (`--script <file>` adds the nearest line of a reference script). Fix the listed transcripts before the real run.
-2. **Timing run** (2 epochs; stops `local-llm-llm` + `local-llm-tts` (+ `local-llm-voice`), always restarts them and runs `check.ps1 -Local`; first call splits 8 clips into `data\skippy\heldout.txt`). Detached over ssh:
-   `powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts	rainun-xtts-ft.ps1 -Epochs 2` (add `-MaxMinutes 120` default cap; `-GradAccum 4` default, see below). The log prints wall time per epoch, peak VRAM, per-service downtime, and `run folder:`. The real run is the same command with `-Epochs 6` (default).
-   `-GradAccum`: the recipe's 126 gives under one optimizer step per epoch on ~90 clips; the script defaults to 4 (effective batch 8). Unverified assumption, check the loss in the log.
-3. **Test instance** (second port; the live 8082 is never swapped). With `local-llm-llm` stopped (two TTS copies need ~11 GB):
-   `powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scriptsoice	ts\start.ps1 -Port 8083 -Checkpoint <run folder> -Background` ; stop it with `Get-CimInstance Win32_Process -Filter "Name='python.exe'" | ? CommandLine -like '*--port 8083*' | % { Stop-Process -Id $_.ProcessId -Force }` (`start.ps1 -Stop` stops every TTS server).
+2. **Timing run** (2 epochs; stops `local-llm-llm` + `local-llm-tts` (+ `local-llm-voice`), always restarts them and runs `check.ps1 -Local`; the first call splits 8 clips into `data\skippy\heldout.txt`):
+   `powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\train\run-xtts-ft.ps1 -Epochs 2`
+   Launch it detached over ssh (WMI `Win32_Process.Create`), then read `train\logs\run-xtts-ft-<stamp>.log`: wall time per epoch, peak VRAM, per-service downtime, `run folder:`, final OK/FAILED. `-MaxMinutes` (default 120) kills the trainer, services still restart. The real run is the same command with the default `-Epochs 6`.
+   `-GradAccum` defaults to 4 here (effective batch 8): the recipe's 126 gives under one optimizer step per epoch on ~90 clips. Unverified assumption; check the loss in the log.
+3. **Test instance** on a second port (the live 8082 is never swapped); stop `local-llm-llm` first, two TTS copies need ~11 GB:
+   `powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\voice\tts\start.ps1 -Port 8083 -Checkpoint <run folder> -Background`
+   Stop only it: `Get-CimInstance Win32_Process -Filter "Name='python.exe'" | ? CommandLine -like '*--port 8083*' | % { Stop-Process -Id $_.ProcessId -Force }` (`start.ps1 -Stop` stops every TTS server).
 
 Outside `C:\local-llm`: nothing new from S1e (checked the user profile for `.cache`, `.triton`, `AppData\Local\{uv,torch,triton,unsloth}`, `AppData\Roaming\uv`; the only hit, `AppData\Local\uv`, was last written 05:07 CT, before S1e started); Python registry entries are suppressed with `--no-registry`.
