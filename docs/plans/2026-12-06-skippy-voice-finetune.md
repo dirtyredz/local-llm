@@ -1,6 +1,6 @@
 # Plan: first Skippy-voice fine-tune experiment (S6)
 
-Status: DRAFT for Skippy, not started. Mode: prototype. Light/one-night experiment, not a subsystem.
+Status: S6 run COMPLETE (2026-12-06): 6-epoch fine-tune trained, owner listen pending, nothing adopted. Mode: prototype.
 
 ## Owner asks (verbatim)
 | # | Ask | Status |
