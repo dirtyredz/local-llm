@@ -12,7 +12,7 @@
 
 .PARAMETER Service
   Services to remove: any of voice, livekit, llm, tts, stt (default all). LiveKit alone:
-  -Service livekit (then scripts\network\livekit-rule.ps1 -Remove for its firewall rules).
+  -Service livekit (then scripts\network\lan-rule.ps1 -Remove for its two firewall rules, see README).
 .PARAMETER StartManual
   After removal, start the three model servers manually (hidden, as before S3); not LiveKit.
 .PARAMETER DryRun

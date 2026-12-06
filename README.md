@@ -38,7 +38,7 @@ On the box (`ssh ...` then), each script takes `-DryRun` and ends `OK` / `FAILED
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\host\prepare.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\serving\install.ps1            # -Quant UD-IQ3_XXS for the fallback
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\configure.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\lan-rule.ps1 -Name "local-llm TCP 8080" -Port 8080 -LocalAddress 192.0.2.10 -Program "*llama-server*"
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\serving\start.ps1 -Background -ListenAddress "0.0.0.0"
 ```
 
@@ -127,13 +127,13 @@ Voice is no worse (both medians better; the spread is Wi-Fi and keep-warm timing
 
 ## Speech-to-text (STT, port 8081)
 
-- URL: `http://192.0.2.10:8081` (LAN only: firewall rule "local-llm STT TCP 8081", `scripts/network/stt-rule.ps1`).
+- URL: `http://192.0.2.10:8081` (LAN only: firewall rule "local-llm STT TCP 8081", `scripts/network/lan-rule.ps1`).
   - `ws://192.0.2.10:8081/`: WhisperLive protocol. First a JSON text frame (may be `{}`; defaults `use_vad=true`, `language=en`, `same_output_threshold=3`), then binary 16 kHz mono PCM s16le frames; `b"END_OF_AUDIO"` flushes the final. Replies `{"segments":[{start,end,text,completed}]}`: `completed=false` = revisable partial, `true` = final.
   - `POST /v1/audio/transcriptions`: OpenAI-compatible, multipart `file` = 16 kHz mono WAV. The `model` field is ignored (one resident model).
   - `GET /health`: 200 when the model is loaded, 503 while loading.
 - Stack: WhisperLive 0.11.0 + faster-whisper 1.2.0 (CTranslate2 4.9.2, CUDA float16), model `large-v3-turbo`; one model shared by websocket and REST. `scripts/voice/stt/server.py` only bridges the two upstream servers onto one port.
-- Files: everything under `C:\local-llm\stt\` (uv in `bin\`, CPython 3.12 in `python\`, `venv\`, models in `models\<name>\`, caches in `cache\`/`hf\`, `tmp\`, logs in `stt\logs\`).
-- Install: `scripts\voice\stt\install.ps1 [-DryRun]` (models small, distil-large-v3, large-v3-turbo). Firewall: `scripts\network\stt-rule.ps1 [-DryRun]`.
+- Files: everything under `C:\local-llm\stt\` (CPython 3.12 in `python\`, `venv\`, models in `models\<name>\`, caches in `cache\`/`hf\`, `tmp\`, logs in `stt\logs\`).
+- Install: `scripts\voice\stt\install.ps1 [-DryRun]` (models small, distil-large-v3, large-v3-turbo). Firewall: `scripts\network\lan-rule.ps1 -Name "local-llm STT TCP 8081" -Port 8081 -LocalAddress 192.0.2.10 -Program "*python*" [-DryRun]`.
 - Start: `scripts\voice\stt\start.ps1` (foreground) or `-Background` (hidden, survives SSH, waits for /health). Stop: `scripts\voice\stt\start.ps1 -Stop`. Other model: `-Model small`.
 - Probe from devpc (Node 22 + ffmpeg): `node scripts/voice/stt/probe.mjs --audio <input file> --start <s> --dur <s> --flush`.
 - Measured 2026-12-06 (turbo, LLM not running): STT VRAM ~1.95 GB (nvidia-smi total 479 -> 2430 MiB); first partial ~1.2 s after audio starts; final after END_OF_AUDIO median ~0.24 s (0.15-0.97); final from silence alone median ~1.0 s (0.53-3.5); REST real-time factor 0.023 on 58 s, ~0.6 s wall for 5-7 s clips.
@@ -141,14 +141,14 @@ Voice is no worse (both medians better; the spread is Wi-Fi and keep-warm timing
 
 ## Text-to-speech (TTS, port 8082)
 
-- URL: `http://192.0.2.10:8082` (LAN only: firewall rule "local-llm TTS TCP 8082", `scripts/network/tts-rule.ps1`; tailnet via the existing "local-llm tailnet" rule).
+- URL: `http://192.0.2.10:8082` (LAN only: firewall rule "local-llm TTS TCP 8082", `scripts/network/lan-rule.ps1`; tailnet via the existing "local-llm tailnet" rule).
   - `POST /v1/audio/speech` `{"model": any, "input": text, "voice": "skippy", "response_format": "pcm"}`: chunked raw PCM s16le mono; the rate is in the `X-Sample-Rate` response header (24000 for both engines, no resampling). A client disconnect stops synthesis. Only `pcm` is accepted.
   - `GET /health`: 200 `{engine, voices, sample_rate}` when loaded and warmed up, 503 while loading.
 - Engines (one resident at a time, `-Engine`): **xtts** = XTTS-v2 via coqui-tts 0.28.0 (default, running); **f5** = F5-TTS v1 Base 1.2.0 (challenger). `scripts/voice/tts/server.py` only loads the engine, prepares voices and streams; synthesis is the upstream streaming code (`engines/<name>.py`).
 - Licenses (personal use only, both non-commercial): XTTS-v2 weights = Coqui Public Model License 1.0.0 (non-commercial; code MPL-2.0); F5-TTS v1 Base weights = CC-BY-NC-4.0 (code MIT), Vocos vocoder MIT.
 - Voices: `C:\local-llm\voices\<id>\ref.wav` (mono clip, 6-20 s of one speaker) + `ref.txt` (its exact transcript; F5 needs it). `voice` in the request = the folder name. Restart the service after changing a clip. Audio is never committed.
-- Files: everything under `C:\local-llm\tts\` (uv in `bin\`, CPython 3.12 in `python\`, one venv per engine `venv-xtts\` / `venv-f5\`, models in `models\{XTTS-v2,F5-TTS,vocos-mel-24khz}\`, caches in `cache\`/`hf\`, `tmp\`, logs in `logs\`, sample WAVs in `samples\`).
-- Install: `scripts\voice\tts\install.ps1 [-Engine xtts,f5] [-DryRun]`. Firewall: `scripts\network\tts-rule.ps1 [-DryRun]`.
+- Files: everything under `C:\local-llm\tts\` (CPython 3.12 in `python\`, one venv per engine `venv-xtts\` / `venv-f5\`, models in `models\{XTTS-v2,F5-TTS,vocos-mel-24khz}\`, caches in `cache\`/`hf\`, `tmp\`, logs in `logs\`, sample WAVs in `samples\`).
+- Install: `scripts\voice\tts\install.ps1 [-Engine xtts,f5] [-DryRun]`. Firewall: `scripts\network\lan-rule.ps1 -Name "local-llm TTS TCP 8082" -Port 8082 -LocalAddress 192.0.2.10 -Program "*python*" [-DryRun]`.
 - Start: `scripts\voice\tts\start.ps1 [-Engine xtts|f5]` (foreground) or `-Background` (hidden, survives SSH, waits for /health). Stop: `scripts\voice\tts\start.ps1 -Stop`.
 - Probe from devpc (Node 22 + ffmpeg): `node scripts/voice/tts/probe.mjs --out .tmp/tts-probe --stt http://192.0.2.10:8081 [--runs 3] [--cancel-after-first]` (first-chunk latency, WAVs, STT round-trip word error rate).
 - Measured 2026-12-06 from devpc (Wi-Fi box, STT warm, LLM not running), temporary 12 s Skippy voice reference, 3 sentences (18/77/174 chars) x 3 runs:
@@ -252,12 +252,13 @@ Restart-Service local-llm-tts      # e.g. after changing a voice clip; Stop-Serv
 - **Config:** `C:\local-llm\livekit\livekit.yaml` (no secret; aligned with Command Deck's `src/voice-service/deploy/livekit.yaml`): `use_external_ip: false`, `node_ip: 192.0.2.10`, `room.auto_create: true`, `empty_timeout: 60`, log level info. Logs: `C:\local-llm\livekit\logs\local-llm-livekit.{out,err,wrapper}.log` (rolled at 10 MB, 5 kept).
 - **Secrets:** `C:\local-llm\config\secrets\livekit.env` only (never in git, never on devpc). Folder ACL: SYSTEM + Administrators full, LocalService read, inheritance removed (no Authenticated Users). Lines: `LIVEKIT_API_KEY=` (key name `gpubox`), `LIVEKIT_API_SECRET=` (32 random bytes, hex), `LIVEKIT_KEYS=` (`<key>: <secret>`, what livekit-server reads). `run.ps1 -Service livekit` sets `LIVEKIT_KEYS` in the server's environment from this file; `install.ps1` generates the file only when it is missing (rerunning keeps the pair).
 - **How Command Deck reads the pair:** over ssh as admin, into its process environment, never to disk on devpc, e.g. `ssh user@192.0.2.10 "Get-Content C:\local-llm\config\secrets\livekit.env"` and take `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`. CD's own `scripts\voice\local\check-livekit.ps1 -Apply` needs the file on disk, so run it on the box (it passed 3/3 there on 2026-12-06).
-- **Install / rollback** (on the box, any directory, `-DryRun` first; copy `scripts/voice`, `scripts/service`, `scripts/network`, `scripts/health` to `C:\local-llm\scripts\` first):
+- **Install / rollback** (on the box, any directory, `-DryRun` first; copy `scripts/voice`, `scripts/service`, `scripts/network`, `scripts/host`, `scripts/health` to `C:\local-llm\scripts\` first):
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\voice\livekit\install.ps1          # binary, secrets, yaml, firewall, service (others untouched)
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\uninstall.ps1 -Service livekit   # rollback: stop + delete the service
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\livekit-rule.ps1 -Remove        # rollback: delete the two firewall rules
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\lan-rule.ps1 -Name "local-llm livekit TCP" -Port 7880,7881 -Tailnet -Remove   # rollback: delete the two firewall rules
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\lan-rule.ps1 -Name "local-llm livekit UDP" -Protocol UDP -Port 50000-50100 -Tailnet -Remove
 ```
   Then delete `C:\local-llm\bin\livekit`, `C:\local-llm\livekit` and `config\secrets\livekit.env` if wanted.
 - **Verified 2026-12-06 from devpc:** `GET /` 200 `OK` on LAN and tailnet; `lk` 2.20.2 minted a token and `lk room join` connected (join response 15 ms); server ICE candidates `192.0.2.10` UDP 500xx + TCP 7881; ICE connected `192.0.2.20 <-> 192.0.2.10:50073` (UDP). Raw `/rtc` upgrade: 101 with a valid token, 401 with a tampered one.
@@ -271,7 +272,7 @@ gpubox is prepared to host Command Deck's voice-service as the WinSW service **`
   - Deploy root `C:\local-llm\voice-service\` (CD copies code there and builds `venv\`); `cache\` and `logs\` exist, LocalService modify. WinSW logs: `voice-service\logs\local-llm-voice.{out,err,wrapper}.log` (10 MB x 5).
   - Command run by the service (via `scripts\service\run.ps1 -Service voice`, LocalService): `C:\local-llm\voice-service\venv\Scripts\python.exe -m voice_service.main serve`, working dir `C:\local-llm\voice-service`, env `VOICE_ENV_FILES=C:\local-llm\voice-service\voice.env;C:\local-llm\config\secrets\voice.env;C:\local-llm\config\secrets\livekit.env` (CD owns `voice-service\voice.env`, non-secret settings). Missing venv python: the run exits 1 with "voice-service is not deployed".
   - Secret: `C:\local-llm\config\secrets\voice.env` holds `VOICE_LOCAL_SERVICE_SECRET=<32 random bytes, hex>`, created once, never regenerated, never in git or on devpc; same ACL as `livekit.env` (SYSTEM + Administrators full, LocalService read, no inheritance). CD reads it over ssh as admin when it needs the value. `livekit.env` supplies `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` / `LIVEKIT_KEYS`.
-  - Python tooling: pinned **uv 0.13.13** at `C:\local-llm\bin\uv\uv.exe` (copied from the STT install, same SHA-256-checked release). Keep every cache inside `C:\local-llm` when building the venv, e.g. `UV_CACHE_DIR=C:\local-llm\voice-service\cache\uv`, `UV_PYTHON_INSTALL_DIR=C:\local-llm\voice-service\python`, `UV_PYTHON_PREFERENCE=only-managed`, `UV_NO_CONFIG=1`, `TEMP/TMP` under `voice-service\cache`.
+  - Python tooling: pinned **uv 0.13.13** at `C:\local-llm\bin\uv\uv.exe` (installed by `scripts\host\install-uv.ps1`, the one place the version/URL/SHA-256 live; the stt, tts and voice installers call it). Keep every cache inside `C:\local-llm` when building the venv, e.g. `UV_CACHE_DIR=C:\local-llm\voice-service\cache\uv`, `UV_PYTHON_INSTALL_DIR=C:\local-llm\voice-service\python`, `UV_PYTHON_PREFERENCE=only-managed`, `UV_NO_CONFIG=1`, `TEMP/TMP` under `voice-service\cache`.
   - Start / restart: `Restart-Service local-llm-voice` (admin; works from Stopped). Health: `GET http://192.0.2.10:4390/health` = 200 `{"status":"ok",...}`.
   - Firewall `local-llm voice`: TCP 4390 from `192.0.2.0/24` and `100.64.0.0/10` (an unrelated enabled rule `ms-resource:AppTitle` already covers ports 4381-4390; it is left alone).
 - **After the first successful deploy** (on the box): `powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\install.ps1 -Service voice -Finalize` switches it to Automatic (delayed) with restart 10 s, 3 per hour, in place (the running service is not touched). Re-running `install.ps1 -Service voice` without `-Finalize` re-registers it Stopped / Manual again.
@@ -280,7 +281,7 @@ gpubox is prepared to host Command Deck's voice-service as the WinSW service **`
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\voice-install.ps1   # uv, secret, dirs, firewall, service (Stopped/Manual); others untouched
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\service\uninstall.ps1 -Service voice   # rollback: stop + delete the service
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\voice-rule.ps1 -Remove          # rollback: delete the firewall rule
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\network\lan-rule.ps1 -Name "local-llm voice" -Port 4390 -Tailnet -Remove   # rollback: delete the firewall rule
 ```
   Then delete `C:\local-llm\voice-service`, `C:\local-llm\bin\uv` and `config\secrets\voice.env` if wanted (CD's rollback of a bad deploy is its own: put the previous code back and `Restart-Service local-llm-voice`).
 - **Verified 2026-12-06:** `Get-Service local-llm-voice` Stopped / Manual (LocalService); `uv --version` 0.13.13; `voice.env` ACL read back as above; firewall rule read back; `check.ps1 -Local` passes for stt/tts/llm/livekit with the voice checks SKIPPED.

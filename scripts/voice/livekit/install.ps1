@@ -12,10 +12,10 @@
        LIVEKIT_KEYS lines. An existing file is kept. The secret is never printed;
     3. writes livekit\livekit.yaml (no secret: scripts\service\run.ps1 passes LIVEKIT_KEYS from the
        env file to the server);
-    4. runs scripts\network\livekit-rule.ps1 (firewall) and scripts\service\install.ps1 -Service
+    4. runs scripts\network\lan-rule.ps1 (firewall) and scripts\service\install.ps1 -Service
        livekit (WinSW service, logs in livekit\logs\), which waits for GET http://127.0.0.1:7880/.
   The other local-llm services are not touched.
-  Rollback: scripts\service\uninstall.ps1 -Service livekit; scripts\network\livekit-rule.ps1 -Remove.
+  Rollback: scripts\service\uninstall.ps1 -Service livekit; scripts\network\lan-rule.ps1 -Remove (both rules: see README).
   Ends with OK / FAILED and exit code (0 ok, 1 prerequisite missing, 2 failed).
 
 .PARAMETER NodeIp
@@ -104,7 +104,7 @@ logging:
 
 function Invoke-Main {
   Write-Log "Install LiveKit $Version ($(if ($DryRun) { 'dry run' } else { 'execute' }))"
-  foreach ($f in 'scripts\service\install.ps1', 'scripts\service\run.ps1', 'scripts\network\livekit-rule.ps1') {
+  foreach ($f in 'scripts\service\install.ps1', 'scripts\service\run.ps1', 'scripts\network\lan-rule.ps1') {
     if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { Complete-Run 1 "missing $Root\$f (copy scripts\ from the repo first)" }
   }
   Install-Binary
@@ -118,8 +118,11 @@ function Invoke-Main {
   }
   $common = @{ Root = $Root }
   if ($DryRun) { $common.DryRun = $true }
-  & (Join-Path $Root 'scripts\network\livekit-rule.ps1') @common
-  if ($LASTEXITCODE -ne 0) { throw "livekit-rule.ps1 failed with $LASTEXITCODE" }
+  $rule = Join-Path $Root 'scripts\network\lan-rule.ps1'
+  & $rule -Name 'local-llm livekit TCP' -Port 7880, 7881 -Tailnet -Program '*livekit*' @common
+  if ($LASTEXITCODE -ne 0) { throw "lan-rule.ps1 (livekit TCP) failed with $LASTEXITCODE" }
+  & $rule -Name 'local-llm livekit UDP' -Protocol UDP -Port '50000-50100' -Tailnet -Program '*livekit*' @common
+  if ($LASTEXITCODE -ne 0) { throw "lan-rule.ps1 (livekit UDP) failed with $LASTEXITCODE" }
   & (Join-Path $Root 'scripts\service\install.ps1') -Service livekit @common
   if ($LASTEXITCODE -ne 0) { throw "service install.ps1 -Service livekit failed with $LASTEXITCODE" }
 }

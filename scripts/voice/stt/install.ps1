@@ -3,7 +3,8 @@
   Install the speech-to-text service (WhisperLive + faster-whisper, CUDA) into C:\local-llm\stt.
 
 .DESCRIPTION
-  Runs ON the box, from any directory. Fetches a pinned uv (SHA-256 checked) into stt\bin, lets it
+  Runs ON the box, from any directory. Uses the box uv (scripts\host\install-uv.ps1 installs the pinned,
+  SHA-256 checked one into bin\uv), lets it
   install a managed CPython 3.12 into stt\python and a venv into stt\venv, installs
   scripts\voice\stt\requirements.txt there, then downloads the faster-whisper CTranslate2 models into
   stt\models\<name>. Every cache uv, pip, Hugging Face or Python could use (UV_CACHE_DIR, HF_HOME,
@@ -24,13 +25,11 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $ScriptName = 'stt-install'
-$UvVersion = '0.13.13'
-$UvZip = @{ Url = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"; Sha = 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a' }
 $PythonVersion = '3.12'
 $Stt = Join-Path $Root 'stt'
 
 function Set-SttEnvironment {
-  foreach ($d in 'bin', 'downloads', 'python', 'cache\uv', 'cache\xdg', 'hf', 'models', 'tmp', 'logs') { New-Item -ItemType Directory -Force -Path (Join-Path $Stt $d) | Out-Null }
+  foreach ($d in 'python', 'cache\uv', 'cache\xdg', 'hf', 'models', 'tmp', 'logs') { New-Item -ItemType Directory -Force -Path (Join-Path $Stt $d) | Out-Null }
   $env:TEMP = Join-Path $Stt 'tmp'; $env:TMP = $env:TEMP
   $env:UV_CACHE_DIR = Join-Path $Stt 'cache\uv'
   $env:UV_PYTHON_INSTALL_DIR = Join-Path $Stt 'python'
@@ -44,31 +43,28 @@ function Set-SttEnvironment {
   [Environment]::CurrentDirectory = $Stt
 }
 
-function Install-Uv([string]$UvExe) {
-  if (Test-Path -LiteralPath $UvExe) { Write-Log "uv present: $UvExe"; return }
-  $zip = Join-Path $Stt "downloads\uv-$UvVersion.zip"
-  if ($DryRun) { Write-Log "DRY RUN: would download $($UvZip.Url) -> $zip and extract to $(Split-Path -Parent $UvExe)"; return }
-  if ((Invoke-Native 'curl.exe' @('-L', '-sS', '--fail', '--retry', '5', '-o', $zip, $UvZip.Url)) -ne 0) { throw "uv download failed" }
-  if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower() -ne $UvZip.Sha) { throw "SHA-256 mismatch: $zip" }
-  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $UvExe) | Out-Null
-  if ((Invoke-Native 'tar.exe' @('-xf', $zip, '-C', (Split-Path -Parent $UvExe))) -ne 0) { throw "extract failed: $zip" }
-  if (-not (Test-Path -LiteralPath $UvExe)) { throw "uv.exe missing after extract: $UvExe" }
+function Install-Uv {
+  $script = Join-Path $PSScriptRoot '..\..\host\install-uv.ps1'
+  if (-not (Test-Path -LiteralPath $script)) { Complete-Run 1 "missing $script (copy the whole scripts folder)" }
+  $common = @{ Root = $Root }
+  if ($DryRun) { $common.DryRun = $true }
+  & $script @common
+  if ($LASTEXITCODE -ne 0) { throw "install-uv.ps1 failed with $LASTEXITCODE" }
 }
 
 function Invoke-Main {
-  Write-Log "Install STT (uv $UvVersion, Python $PythonVersion, models $($Model -join ',')) into $Stt ($(if ($DryRun) { 'dry run' } else { 'execute' }))"
+  Write-Log "Install STT (Python $PythonVersion, models $($Model -join ',')) into $Stt ($(if ($DryRun) { 'dry run' } else { 'execute' }))"
   if (-not (Test-Path -LiteralPath $Root)) { Complete-Run 1 "$Root missing (run scripts\host\prepare.ps1 first)" }
-  foreach ($t in 'curl.exe', 'tar.exe') { if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { Complete-Run 1 "$t not found" } }
   $requirements = Join-Path $PSScriptRoot 'requirements.txt'
   $server = Join-Path $PSScriptRoot 'server.py'
   foreach ($f in $requirements, $server) { if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (copy the whole scripts\voice\stt folder)" } }
   Write-Log ('disk C: free {0:N1} GB' -f ((Get-PSDrive C).Free / 1GB))
   if ($DryRun) {
-    Write-Log "DRY RUN: would create $Stt\{bin,downloads,python,cache,hf,models,tmp,logs} and point TEMP/UV_CACHE_DIR/HF_HOME there"
+    Write-Log "DRY RUN: would create $Stt\{python,cache,hf,models,tmp,logs} and point TEMP/UV_CACHE_DIR/HF_HOME there"
   } else { Set-SttEnvironment }
 
-  $uv = Join-Path $Stt "bin\uv-$UvVersion\uv.exe"
-  Install-Uv $uv
+  Install-Uv
+  $uv = Join-Path $Root 'bin\uv\uv.exe'
   $venv = Join-Path $Stt 'venv'
   $py = Join-Path $venv 'Scripts\python.exe'
   if ($DryRun) {

@@ -3,7 +3,8 @@
   Install a text-to-speech engine (XTTS-v2 or F5-TTS, CUDA) into C:\local-llm\tts.
 
 .DESCRIPTION
-  Runs ON the box, from any directory. Fetches a pinned uv (SHA-256 checked) into tts\bin, lets it
+  Runs ON the box, from any directory. Uses the box uv (scripts\host\install-uv.ps1 installs the pinned,
+  SHA-256 checked one into bin\uv), lets it
   install a managed CPython 3.12 into tts\python and one venv per engine (tts\venv-<engine>, so the
   engines' torch/transformers pins never collide), installs scripts\voice\tts\requirements-<engine>.txt
   with CUDA 12.6 torch wheels, then downloads the engine's model files from Hugging Face into
@@ -26,8 +27,6 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $ScriptName = 'tts-install'
-$UvVersion = '0.13.13'
-$UvZip = @{ Url = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"; Sha = 'b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a' }
 $PythonVersion = '3.12'
 $TorchBackend = 'cu126'   # driver 560.94 = CUDA 12.6
 $Tts = Join-Path $Root 'tts'
@@ -39,7 +38,7 @@ $Models = @{
 }
 
 function Set-TtsEnvironment {
-  foreach ($d in 'bin', 'downloads', 'python', 'cache\uv', 'cache\xdg', 'cache\torch', 'hf', 'models', 'tmp', 'logs', 'samples') { New-Item -ItemType Directory -Force -Path (Join-Path $Tts $d) | Out-Null }
+  foreach ($d in 'python', 'cache\uv', 'cache\xdg', 'cache\torch', 'hf', 'models', 'tmp', 'logs', 'samples') { New-Item -ItemType Directory -Force -Path (Join-Path $Tts $d) | Out-Null }
   $env:TEMP = Join-Path $Tts 'tmp'; $env:TMP = $env:TEMP
   $env:UV_CACHE_DIR = Join-Path $Tts 'cache\uv'
   $env:UV_PYTHON_INSTALL_DIR = Join-Path $Tts 'python'
@@ -55,15 +54,13 @@ function Set-TtsEnvironment {
   [Environment]::CurrentDirectory = $Tts
 }
 
-function Install-Uv([string]$UvExe) {
-  if (Test-Path -LiteralPath $UvExe) { Write-Log "uv present: $UvExe"; return }
-  $zip = Join-Path $Tts "downloads\uv-$UvVersion.zip"
-  if ($DryRun) { Write-Log "DRY RUN: would download $($UvZip.Url) -> $zip and extract to $(Split-Path -Parent $UvExe)"; return }
-  if ((Invoke-Native 'curl.exe' @('-L', '-sS', '--fail', '--retry', '5', '-o', $zip, $UvZip.Url)) -ne 0) { throw "uv download failed" }
-  if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower() -ne $UvZip.Sha) { throw "SHA-256 mismatch: $zip" }
-  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $UvExe) | Out-Null
-  if ((Invoke-Native 'tar.exe' @('-xf', $zip, '-C', (Split-Path -Parent $UvExe))) -ne 0) { throw "extract failed: $zip" }
-  if (-not (Test-Path -LiteralPath $UvExe)) { throw "uv.exe missing after extract: $UvExe" }
+function Install-Uv {
+  $script = Join-Path $PSScriptRoot '..\..\host\install-uv.ps1'
+  if (-not (Test-Path -LiteralPath $script)) { Complete-Run 1 "missing $script (copy the whole scripts folder)" }
+  $common = @{ Root = $Root }
+  if ($DryRun) { $common.DryRun = $true }
+  & $script @common
+  if ($LASTEXITCODE -ne 0) { throw "install-uv.ps1 failed with $LASTEXITCODE" }
 }
 
 function Install-Engine([string]$Uv, [string]$Name) {
@@ -89,18 +86,17 @@ function Install-Engine([string]$Uv, [string]$Name) {
 }
 
 function Invoke-Main {
-  Write-Log "Install TTS (uv $UvVersion, Python $PythonVersion, torch $TorchBackend, engines $($Engine -join ',')) into $Tts ($(if ($DryRun) { 'dry run' } else { 'execute' }))"
+  Write-Log "Install TTS (Python $PythonVersion, torch $TorchBackend, engines $($Engine -join ',')) into $Tts ($(if ($DryRun) { 'dry run' } else { 'execute' }))"
   if (-not (Test-Path -LiteralPath $Root)) { Complete-Run 1 "$Root missing (run scripts\host\prepare.ps1 first)" }
-  foreach ($t in 'curl.exe', 'tar.exe') { if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { Complete-Run 1 "$t not found" } }
   $need = @((Join-Path $PSScriptRoot 'server.py')) + @($Engine | ForEach-Object { Join-Path $PSScriptRoot "requirements-$_.txt"; Join-Path $PSScriptRoot "engines\$_.py" })
   foreach ($f in $need) { if (-not (Test-Path -LiteralPath $f)) { Complete-Run 1 "missing $f (copy the whole scripts\voice\tts folder)" } }
   Write-Log ('disk C: free {0:N1} GB' -f ((Get-PSDrive C).Free / 1GB))
   if ($DryRun) {
-    Write-Log "DRY RUN: would create $Tts\{bin,downloads,python,cache,hf,models,tmp,logs,samples} and point TEMP/UV_CACHE_DIR/HF_HOME/TORCH_HOME there"
+    Write-Log "DRY RUN: would create $Tts\{python,cache,hf,models,tmp,logs,samples} and point TEMP/UV_CACHE_DIR/HF_HOME/TORCH_HOME there"
   } else { Set-TtsEnvironment }
 
-  $uv = Join-Path $Tts "bin\uv-$UvVersion\uv.exe"
-  Install-Uv $uv
+  Install-Uv
+  $uv = Join-Path $Root 'bin\uv\uv.exe'
   if ($DryRun) { Write-Log "DRY RUN: would run uv python install $PythonVersion --no-bin --no-registry" }
   elseif ((Invoke-Native $uv @('python', 'install', $PythonVersion, '--no-bin', '--no-registry')) -ne 0) { throw 'uv python install failed' }
   foreach ($e in $Engine) { Install-Engine $uv $e }

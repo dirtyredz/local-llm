@@ -53,7 +53,7 @@
 ## voice-service host (4390, S1h)
 - **`local-llm-voice` is Manual and Stopped on purpose until Command Deck deploys the code**; `run.ps1 -Service voice` exits 1 ("not deployed") if the venv python is missing, so a stray start does not loop. `install.ps1 -Service voice -Finalize` (after the first good deploy) switches it to delayed-auto with 3 restarts/hour via `sc.exe` without touching the running service; re-running `install.ps1 -Service voice` resets it to Manual/Stopped.
 - **`voice.env` secret is create-once**: `voice-install.ps1` keeps an existing `config\secrets\voice.env`; delete it deliberately to rotate (CD must then re-read it).
-- **An unrelated enabled inbound rule `ms-resource:AppTitle` (all profiles, ports 4381-4390) already covers 4390**; `voice-rule.ps1` lists it as an overlap and does not change it.
+- **An unrelated enabled inbound rule `ms-resource:AppTitle` (all profiles, ports 4381-4390) already covers 4390**; `lan-rule.ps1` (voice rule) lists it as an overlap and does not change it.
 
 ## Fine-tuning tooling (S1e, `C:\local-llm\train\`)
 - **Unpinned `unsloth` resolves to 2025.7.2 on Windows + cu126**, whose import fails (`ConstantLengthDataset` gone from trl 1.19). The cause: `unsloth-zoo >= 2026.12.2` needs `torchao >= 0.13`, and `--torch-backend cu126` takes torchao from the PyTorch index, which has no Windows wheel. `requirements-unsloth.txt` takes PyPI's pure-Python torchao by URL + hash and pins the whole resolved set.
