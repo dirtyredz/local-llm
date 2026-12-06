@@ -17,6 +17,8 @@
 
 .PARAMETER Engine
   xtts (XTTS-v2, default) or f5 (F5-TTS). Only one runs at a time (shared 16 GB VRAM).
+.PARAMETER MaxSecPerChar
+  xtts only: runaway cap, a stream is stopped after 1.5 s + this x text length seconds (0 = off, the default).
 .PARAMETER Checkpoint
   xtts only: a fine-tune run folder (or best_model*.pth) loaded instead of the stock weights; pair with -Port
   (e.g. 8083) to test beside the live service. Default: stock model.
@@ -28,6 +30,7 @@ param(
   [ValidateSet('xtts', 'f5')][string]$Engine = 'xtts',
   [int]$Port = 8082,
   [string]$Checkpoint = '',
+  [double]$MaxSecPerChar = 0,
   [string]$ListenAddress = '0.0.0.0',
   [double]$KeepWarmS = 15,
   [switch]$KeepWarmFull,
@@ -63,9 +66,10 @@ function Set-TtsEnvironment {
 }
 
 function Start-Hidden {
-  $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Engine {1} -Port {2} -ListenAddress "{3}" -Root "{4}" -KeepWarmS {5}{6}{7}' -f `
+  $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Engine {1} -Port {2} -ListenAddress "{3}" -Root "{4}" -KeepWarmS {5}{6}{7}{8}' -f `
     $PSCommandPath, $Engine, $Port, $ListenAddress, $Root, $KeepWarmS, $(if ($KeepWarmFull) { ' -KeepWarmFull' } else { '' }),
-    $(if ($Checkpoint) { " -Checkpoint `"$Checkpoint`"" } else { '' })
+    $(if ($Checkpoint) { " -Checkpoint `"$Checkpoint`"" } else { '' }),
+    $(if ($MaxSecPerChar -gt 0) { " -MaxSecPerChar $($MaxSecPerChar.ToString([Globalization.CultureInfo]::InvariantCulture))" } else { '' })
   if ($DryRun) { Write-Log "DRY RUN: would launch hidden: $cmd"; return }
   $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $Tts }
   if ($r.ReturnValue -ne 0) { throw "Win32_Process.Create returned $($r.ReturnValue)" }
@@ -100,6 +104,7 @@ function Invoke-Main {
     '--host', $ListenAddress, '--port', "$Port", '--keep-warm-s', "$KeepWarmS")
   if ($KeepWarmFull) { $argList += '--keep-warm-full' }
   if ($Checkpoint) { $argList += @('--checkpoint', $Checkpoint) }
+  if ($MaxSecPerChar -gt 0) { $argList += @('--max-sec-per-char', $MaxSecPerChar.ToString([Globalization.CultureInfo]::InvariantCulture)) }
   if ($DryRun) { Write-Log "DRY RUN: would run in $Tts`: $py $($argList -join ' ')"; return }
   Set-TtsEnvironment
   $code = Invoke-Native $py $argList

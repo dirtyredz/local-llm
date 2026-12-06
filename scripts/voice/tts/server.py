@@ -50,8 +50,9 @@ def load_voices(engine, voices_dir):
 
 
 class Service:
-    def __init__(self, engine_name, model_dir, voices_dir, checkpoint=None):
+    def __init__(self, engine_name, model_dir, voices_dir, checkpoint=None, max_sec_per_char=0.0):
         self.engine_name, self.model_dir, self.voices_dir, self.checkpoint = engine_name, model_dir, voices_dir, checkpoint
+        self.max_sec_per_char = max_sec_per_char
         self.engine = None
         self.voices = {}
         self.ready = False
@@ -61,7 +62,9 @@ class Service:
     def load(self):
         t0 = time.perf_counter()
         module = importlib.import_module(f"engines.{self.engine_name}")
-        self.engine = module.Engine(self.model_dir, checkpoint=self.checkpoint) if self.checkpoint else module.Engine(self.model_dir)
+        options = {**({"checkpoint": self.checkpoint} if self.checkpoint else {}),
+                   **({"max_sec_per_char": self.max_sec_per_char} if self.max_sec_per_char > 0 else {})}
+        self.engine = module.Engine(self.model_dir, **options)
         self.voices = load_voices(self.engine, self.voices_dir)
         first = next(iter(self.voices.values()))
         for _ in self.engine.stream("Warming up the voice model now.", first):
@@ -119,7 +122,8 @@ def build_app(service):
         if not service.ready:
             return JSONResponse({"status": "loading", "engine": service.engine_name}, status_code=503)
         return JSONResponse({"status": "ok", "engine": service.engine_name, "voices": list(service.voices),
-                             "sample_rate": service.engine.sample_rate})
+                             "sample_rate": service.engine.sample_rate,
+                             "max_sec_per_char": getattr(service.engine, "max_sec_per_char", 0.0)})
 
     async def speech(request):
         if not service.ready:
@@ -159,6 +163,8 @@ def main():
     p.add_argument("--engine", choices=["xtts", "f5"])
     p.add_argument("--model-dir", help="engine model root (tts\\models)")
     p.add_argument("--voices-dir")
+    p.add_argument("--max-sec-per-char", type=float, default=0.0,
+                   help="xtts only: stop a stream longer than 1.5 s + this x len(text) seconds (runaway cap; 0 = off)")
     p.add_argument("--checkpoint", help="xtts only: fine-tune run folder or .pth to load instead of the stock weights")
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8082)
@@ -173,7 +179,7 @@ def main():
 
     import uvicorn
 
-    service = Service(a.engine, a.model_dir, a.voices_dir, a.checkpoint)
+    service = Service(a.engine, a.model_dir, a.voices_dir, a.checkpoint, a.max_sec_per_char)
     def load_or_exit():
         try:
             service.load()
