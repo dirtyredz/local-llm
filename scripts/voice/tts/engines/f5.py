@@ -39,7 +39,7 @@ class Engine:
         limits = [int(per_sec * (25 - seconds) / d) for d in (1, 2, 4)]  # max / few / min chars, as upstream
         return (audio, sr), text, limits
 
-    def stream(self, text, voice):
+    def stream(self, text, voice, gen=None):
         ref, ref_text, (max_chars, few_chars, min_chars) = voice
         batches = chunk_text(text, max_chars=max_chars)
         batches = chunk_text(batches[0], max_chars=few_chars) + batches[1:]

@@ -3,13 +3,20 @@ import glob
 import logging
 import os
 
+import numpy as np
 import torch
 from TTS.tts.configs.xtts_config import XttsConfig
 from TTS.tts.models.xtts import Xtts
 
 REPO_DIR = "XTTS-v2"
 log = logging.getLogger("tts")
-CAP_FLOOR_S = 1.5  # added to the per-character cap so short texts still get room
+CAP_FLOOR_S = 0.6  # added to the per-character cap: room for a one-word answer (about 1 s) but not for babble after it
+FADE_S = 0.04  # fade-out when the cap truncates a stream
+GEN_KEYS = ("temperature", "top_k", "top_p", "repetition_penalty", "length_penalty")  # sampling overrides a request may set
+SILENCE_RMS = 0.012  # frame level (20 ms) counted as silence
+END_SILENCE_S = 0.4  # this much silence, once the text should be spoken, ends the stream (stop token missed)
+END_MIN_S_PER_CHAR, END_MIN_FLOOR_S = 0.055, 0.4  # earliest plausible end: 0.055 s/char + 0.4 s
+ONE_WORD_CAP_S, ONE_WORD_GAP_S = 0.8, 0.1  # a one-word text: hard length cap, and the gap after the word that ends it
 
 
 def resolve_checkpoint(path):
@@ -52,18 +59,46 @@ class Engine:
         with torch.inference_mode():
             return self.model.get_conditioning_latents(audio_path=[wav_path])
 
-    def stream(self, text, voice):
+    def stream(self, text, voice, gen=None):
         gpt_cond_latent, speaker_embedding = voice
+        rate = self.sample_rate
         cap = CAP_FLOOR_S + self.max_sec_per_char * len(text) if self.max_sec_per_char > 0 else None
-        emitted = 0
+        min_end_s = END_MIN_S_PER_CHAR * len(text) + END_MIN_FLOOR_S  # the sentence cannot be over before this
+        extra = {k: float(v) if k != "top_k" else int(v) for k, v in (gen or {}).items() if k in GEN_KEYS}
+        single = len(text.split()) == 1  # a one-word answer has no inner pause: the first gap after it is its end
+        if single:
+            one_cap = max(ONE_WORD_CAP_S, 0.5 + 0.06 * len(text))  # longer words get room
+            cap = min(cap, one_cap) if cap is not None else one_cap
+        frame, sil_need = int(rate * 0.02), int(END_SILENCE_S * rate)
+        gap_need = int(ONE_WORD_GAP_S * rate)
+        started = False  # speech seen yet (leading silence does not count as a gap)
+        emitted, quiet = 0, 0  # samples sent; trailing samples below the silence level (carried across chunks)
         with torch.inference_mode():
             for chunk in self.model.inference_stream(text, self.language, gpt_cond_latent, speaker_embedding,
                                                      stream_chunk_size=self.stream_chunk_size,
-                                                     enable_text_splitting=True):
+                                                     enable_text_splitting=True, **extra):
                 audio = chunk.float().cpu().numpy().reshape(-1)
+                if cap is not None and (emitted + len(audio)) / rate > cap:  # cut at the cap, fading out: no click
+                    keep = max(int(cap * rate) - emitted, 0)
+                    audio = audio[:keep].copy()
+                    n = min(int(rate * FADE_S), len(audio))
+                    if n:
+                        audio[-n:] *= np.linspace(1.0, 0.0, n, dtype=audio.dtype)
+                    log.warning("runaway cap hit: %d chars, cap %.1f s; stream cut with a %d ms fade",
+                                len(text), cap, int(FADE_S * 1000))
+                    yield audio
+                    return
+                # End-of-speech guard: after a long enough silence once the text should be spoken, the model has
+                # missed its stop token and would babble on; the silence is dropped and the stream ends.
+                for k in range(0, len(audio) - frame + 1, frame):
+                    is_quiet = float(np.sqrt(np.mean(audio[k:k + frame] ** 2))) < SILENCE_RMS
+                    started = started or not is_quiet
+                    quiet = quiet + frame if is_quiet else 0
+                    if (single and started and quiet >= gap_need) or (
+                            quiet >= sil_need and (emitted + k + frame) / rate >= min_end_s):
+                        log.info("end-of-speech guard: %d chars, stopped after %.1f s (silence %.2f s)",
+                                 len(text), (emitted + k + frame - quiet) / rate, quiet / rate)
+                        yield audio[:max(k + frame - quiet, 0)]
+                        return
                 yield audio
                 emitted += len(audio)
-                if cap is not None and emitted / self.sample_rate > cap:
-                    log.warning("runaway cap hit: %d chars, %.1f s emitted > cap %.1f s; stream stopped",
-                                len(text), emitted / self.sample_rate, cap)
-                    return

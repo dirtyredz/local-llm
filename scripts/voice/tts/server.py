@@ -89,14 +89,14 @@ class Service:
                 self.last_use = time.monotonic()
                 self.gpu.release()
 
-    def produce(self, text, voice, queue, loop, cancel):
+    def produce(self, text, voice, queue, loop, cancel, gen=None):
         """Worker thread: run the engine's streaming generator, hand PCM bytes to the event loop."""
         sent = 0
         t0 = self.last_use = time.monotonic()
         try:
             with self.gpu:
                 waited = time.monotonic() - t0
-                for chunk in self.engine.stream(text, voice):
+                for chunk in self.engine.stream(text, voice, gen):
                     if cancel.is_set():
                         log.info("client gone: synthesis stopped after %d chunks", sent)
                         break
@@ -141,7 +141,7 @@ def build_app(service):
 
         loop = asyncio.get_running_loop()
         queue, cancel = asyncio.Queue(), threading.Event()
-        threading.Thread(target=service.produce, args=(text, voice, queue, loop, cancel), daemon=True).start()
+        threading.Thread(target=service.produce, args=(text, voice, queue, loop, cancel, body.get("gen")), daemon=True).start()
 
         async def body_iter():
             try:
