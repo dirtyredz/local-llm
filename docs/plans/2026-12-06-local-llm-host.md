@@ -17,6 +17,17 @@
 - Service identity: try LocalService; if the GPU is not visible under it, run as the current admin user (known Windows pitfall).
 - No owner-ask row is cut or narrowed. Mode: prototype: first goal is one working endpoint (S1), hardening after.
 
+## Amendment 2026-12-06 (owner priority change via Skippy): VOICE FIRST
+
+Goal now: gpubox hosts the whole local voice stack (STT + LLM brain + TTS) so it can fully replace ElevenLabs at equal felt latency and quality; only then does the owner cut ElevenLabs. Coding use comes after voice. Scope and target of the original plan are otherwise unchanged (an amendment, not a re-plan; Skippy told after).
+- **VRAM budget (16 GB shared by three models):** the LLM must NOT fill the card. S1 tunes `--n-cpu-moe N` for about 8-9 GB LLM + KV, leaving about 6-7 GB for STT (faster-whisper small/base, ~1-2 GB) and TTS (XTTS-v2 / F5-TTS, ~3-5 GB). Record real peak VRAM with all three warm.
+- **S1 (running):** voice-tuned LLM endpoint: first token < 500 ms warm (client-measured, short voice prompt), MTP speculative decoding on if the build supports it, context 4096-8192, 1 slot, model kept resident (`--no-mmap`/keep warm), no thinking mode.
+- **S1b: STT** under `C:\local-llm\` (venv/bin inside root): faster-whisper (CUDA) behind a streaming service (WhisperLive-style websocket for revisable partials) plus OpenAI-compatible `POST /v1/audio/transcriptions` for batch. Port 8081. Acceptance: real recorded owner utterance from devpc transcribed; warm final latency measured.
+- **S1c: TTS** under `C:\local-llm\`: XTTS-v2 (cloning) and one challenger (F5-TTS or Chatterbox), one resident at a time; OpenAI-style `POST /v1/audio/speech` streaming raw PCM/chunked audio, plus `voice` selecting the reference clone. Port 8082. Acceptance: intelligible streamed audio from devpc; first-audio-chunk latency and peak VRAM measured. Voice-quality A/B vs ElevenLabs stays the owner's, run via CD's S3.
+- **Endpoint contract (proposed to CD lead, to be agreed):** LAN-only 192.0.2.0/24; LLM `http://192.0.2.10:8080/v1` (OpenAI chat, stream), STT `http://192.0.2.10:8081` (ws partials + `/v1/audio/transcriptions`), TTS `http://192.0.2.10:8082/v1/audio/speech` (streaming), plus `GET /health` on each. Env on CD side: `VOICE_BRAIN_URL`, `VOICE_STT_URL`, `VOICE_TTS_URL` (names set by CD lead). Firewall rule extended to the three ports, same subnet scope.
+- **Then:** S2 combined benchmark (STT -> LLM -> TTS end to end, warm and all three resident), S3 boot services for all three with health, S4 CD handoff, then coding model tuning.
+- **Fit risk to measure, not assume:** the CD plan names XTTS-v2/F5/Chatterbox and faster-whisper as candidates measured on devpc; gpubox numbers replace those. The CD plan keeps Claude as the brain; a local LLM brain needs a quality comparison on CD's side, which this stack enables but does not decide.
+
 ## Owner asks (verbatim)
 
 | # | Owner's words (verbatim, with source) | Slice | Real-data acceptance check | Status |
