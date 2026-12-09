@@ -209,6 +209,8 @@ Target (ElevenLabs parity): first audio < ~500 ms after any idle gap. `node scri
 
 ## Boot services (S3, 2026-12-06)
 
+_Update 2026-12-09: five services now (stt, tts, llm, livekit, voice), all delayed-auto; a hands-off reboot brought all five up in 129 s and voice `/health` ok at 186 s. The box restarts daily at 6:00 AM CT (`scriptsservicedaily-restart.ps1`, skipped while a voice session is active). See docs/GOTCHAS.md._
+
 - Three Windows services, all **Automatic (delayed start)**, running as **NT AUTHORITY\LocalService** (no password; verified to run CUDA inference on the RTX 4080): `local-llm-stt` (8081), `local-llm-tts` (8082), `local-llm-llm` (8080). Nobody needs to log in. A fourth, `local-llm-livekit` (7880), was added in S1g (see "LiveKit server" below); `install.ps1 -Service <ids>` / `uninstall.ps1 -Service <ids>` act on a subset and leave the rest running.
 - Wrapper: WinSW v2.12.0 (`WinSW-x64.exe`, SHA-256 `05b82d46...b3a0da`, kept in `C:\local-llm\downloads\winsw\`), copied per service to `C:\local-llm\bin\winsw\local-llm-<svc>.exe` with its generated `.xml`.
 - Each service runs `scripts\service\run.ps1 -Service <svc>`: trims old per-launch logs (newest 10 kept), waits for the previous service's `/health` (boot load order STT -> TTS -> LLM, so the models load one at a time), stops any stale instance, then runs the area's `start.ps1` in the foreground with the same flags as the old manual launch.
