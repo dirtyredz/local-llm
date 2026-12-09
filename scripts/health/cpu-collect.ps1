@@ -6,9 +6,10 @@
   Runs ON the box, from any directory (cpu-watch.ps1 copies it to C:\local-llm\scripts\health\ and runs it
   over SSH). Samples '% Processor Utility' (load) and '% Processor Performance' (firmware throttling
   drops it to ~6%) for -Samples seconds, counts Kernel-Processor-Power event 37 ("limited by system
-  firmware") in the last -EventMinutes, and reads CPU package temperature if a sensor answers (none does
-  on this box without a kernel driver, so tempC is null). Changes nothing. Ends with OK / FAILED; the
-  JSON line is the last line before it.
+  firmware") in the last -EventMinutes, and takes CPU package temperature and pump rpm from the last
+  row of the per-minute CPU log (cpu-log.ps1, logs\cpu\cpu-YYYYMMDD.csv) when that row is under
+  -MaxRowAgeMin old (else tempC is null). logFile names that CSV. Changes nothing. Ends with
+  OK / FAILED; the JSON line is the last line before it.
 
 .PARAMETER DryRun
   Print what would be sampled; sample nothing.
@@ -17,12 +18,24 @@
 param(
   [int]$Samples = 3,
   [int]$EventMinutes = 3,
+  [int]$MaxRowAgeMin = 3,
   [switch]$DryRun,
   [string]$Root = 'C:\local-llm'
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $ScriptName = 'cpu-collect'
+$script:CpuLog = $null
+
+function Get-LastLogRow {
+  $file = Get-ChildItem -LiteralPath (Join-Path $Root 'logs\cpu') -Filter "cpu-*.csv" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+  if (-not $file) { return $null }
+  $script:CpuLog = $file.FullName
+  $lines = @(Get-Content -LiteralPath $file.FullName -TotalCount 1) + @(Get-Content -LiteralPath $file.FullName -Tail 1)
+  $row = $lines | ConvertFrom-Csv | Select-Object -Last 1
+  if (-not $row -or ((Get-Date) - [datetime]$row.timeCT).TotalMinutes -gt $MaxRowAgeMin) { return $null }
+  $row
+}
 
 function Invoke-Main {
   if ($DryRun) { Write-Log "DRY RUN: would sample $Samples x 1 s of load/performance and count event 37 over $EventMinutes min"; return }
@@ -30,12 +43,13 @@ function Invoke-Main {
   $util = $s | ForEach-Object { ($_.CounterSamples | Where-Object Path -like '*utility').CookedValue } | Measure-Object -Average
   $perf = $s | ForEach-Object { ($_.CounterSamples | Where-Object Path -like '*performance').CookedValue } | Measure-Object -Average
   $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Processor-Power'; Id = 37; StartTime = (Get-Date).AddMinutes(-$EventMinutes) } -ErrorAction SilentlyContinue)
-  $temp = $null
-  $zone = Get-CimInstance -Namespace root\wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($zone) { $temp = [math]::Round(($zone.CurrentTemperature / 10) - 273.15, 1) }
+  $row = Get-LastLogRow
+  $temp = if ($row -and "$($row.cpuPkgC)" -ne "") { [double]$row.cpuPkgC } else { $null }
+  $pump = if ($row -and "$($row.pumpRpm)" -ne "") { [int]$row.pumpRpm } else { $null }
   $firstEv = if ($ev.Count) { ($ev | Sort-Object TimeCreated | Select-Object -First 1).TimeCreated.ToString('o') } else { $null }
   $obj = [ordered]@{ host = $env:COMPUTERNAME; utilPct = [math]::Round($util.Average, 1); perfPct = [math]::Round($perf.Average, 1)
-    event37 = $ev.Count; event37First = $firstEv; tempC = $temp; at = (Get-Date).ToString('o') }
+    event37 = $ev.Count; event37First = $firstEv; tempC = $temp; pumpRpm = $pump
+    logFile = $script:CpuLog; logAt = $(if ($row) { $row.timeCT } else { $null }); at = (Get-Date).ToString('o') }
   Write-Log ($obj | ConvertTo-Json -Compress)
 }
 

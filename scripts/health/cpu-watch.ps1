@@ -7,11 +7,12 @@
   cpu-collect.ps1 to the box, runs it over SSH (box key) and judges the JSON it prints:
     throttle   '% Processor Performance' < -PerfBelowPct while load ('% Processor Utility') < -IdleBelowPct
     (event 37 is reported but never triggers: it fires ~71 s after every boot and once a day on this box)
-    hot        package temperature > -ThresholdC at idle (when the box reports one; tempC is null otherwise)
+    hot        package temperature > -ThresholdC at idle (from the box's per-minute CPU log written by
+               cpu-log.ps1; tempC is null when that log is missing or stale)
   A bad reading alone is not an alert (model load after boot throttles briefly): it must persist on
   consecutive checks for -SustainMin minutes (state file under %LOCALAPPDATA%\local-llm). Then the
-  run ends FAILED (exit 2) with host, temperature, load, performance, event count and since-when, so
-  Command Deck raises a schedule incident. An unreachable box is logged and does NOT fail (reboots).
+  run ends FAILED (exit 2) with host, temperature, pump rpm, load, performance, event count,
+  since-when and the box's CPU log file to read, so Command Deck raises a schedule incident. An unreachable box is logged and does NOT fail (reboots).
   Logs to %LOCALAPPDATA%\local-llm\cpu-watch.log, trimmed to the last 2000 lines. Changes nothing on
   the box. Never reboots or fixes anything.
   Ends with OK / FAILED and exit code (0 ok, 2 alert or failure).
@@ -76,7 +77,9 @@ function Invoke-Main {
   $r = Get-BoxReading
   if (-not $r) { Save-Log 'box unreachable or no reading'; Write-Log 'WARN: box unreachable or no reading (not an alert)'; return }
   $temp = if ($null -ne $r.tempC) { "$($r.tempC) C" } else { 'temp n/a' }
-  $summary = "host $($r.host): $temp, load $($r.utilPct)%, performance $($r.perfPct)%, event37 x$($r.event37)"
+  $pump = if ($null -ne $r.pumpRpm) { "pump $($r.pumpRpm) rpm" } else { 'pump n/a' }
+  $summary = "host $($r.host): CPU temp $temp, $pump, load $($r.utilPct)%, performance $($r.perfPct)%, event37 x$($r.event37)"
+  $logRef = if ($r.logFile) { "Per-minute CPU log on $($r.host): $($r.logFile)" } else { "Per-minute CPU log on $($r.host): none (C:\local-llm\logs\cpu missing; is task local-llm-cpu-log running?)" }
   $reasons = @(Test-Bad $r)
   $stateFile = Join-Path $StateDir 'cpu-watch-state.json'
   if (-not $reasons.Count) {
@@ -92,7 +95,7 @@ function Invoke-Main {
   $mins = [math]::Round(($now - $since).TotalMinutes, 1)
   Save-Log "BAD ($checks checks, $mins min) $summary; $($reasons -join '; ')"
   if ($SustainMin -gt 0 -and ($checks -lt 2 -or $mins -lt $SustainMin)) { Write-Log "bad reading $checks, not sustained yet ($mins of $SustainMin min): $summary"; return }
-  throw "ALERT: $($reasons -join '; '). Since $($since.ToString('yyyy-MM-dd HH:mm')) local ($mins min, $checks checks). $summary"
+  throw "ALERT: $($reasons -join '; '). Since $($since.ToString('yyyy-MM-dd HH:mm')) local ($mins min, $checks checks). $summary. $logRef"
 }
 
 # ---- run block (inline by design: every scripts/<area>/<verb>.ps1 carries the same ~20 lines) ----
