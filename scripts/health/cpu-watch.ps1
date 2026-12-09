@@ -6,6 +6,8 @@
   Runs on devpc, from any directory, every 5 min as a Command Deck machine schedule. Copies
   cpu-collect.ps1 to the box, runs it over SSH (box key) and judges the JSON it prints:
     throttle   '% Processor Performance' < -PerfBelowPct while load ('% Processor Utility') < -IdleBelowPct
+    pump       pumpRpm exactly 0 on the newest 3+ consecutive per-minute log rows: FAILED at once (no
+               sustain; blank = unreadable, not 0; a single 0 row does not alert)
     (event 37 is reported but never triggers: it fires ~71 s after every boot and once a day on this box)
     hot        package temperature > -ThresholdC at idle (from the box's per-minute CPU log written by
                cpu-log.ps1; tempC is null when that log is missing or stale)
@@ -25,6 +27,8 @@
   Hot when package temperature is above this at idle (default 90).
 .PARAMETER SustainMin
   Minutes a bad reading must persist across checks before FAILED (default 5; 0 = first bad check).
+.PARAMETER BoxLogDir
+  Test hook: CPU log folder on the box passed to cpu-collect -LogDir (default: the real C:ocal-llmogsu).
 .PARAMETER DryRun
   Collect nothing; print what would run.
 #>
@@ -37,6 +41,7 @@ param(
   [string]$HostName = '192.0.2.10',
   [string]$User = 'gpubox',
   [string]$StateDir = (Join-Path $env:LOCALAPPDATA 'local-llm'),
+  [string]$BoxLogDir = "",
   [switch]$DryRun
 )
 Set-StrictMode -Version 2.0
@@ -50,7 +55,9 @@ function Get-BoxReading {
   $local = Join-Path $PSScriptRoot 'cpu-collect.ps1'
   if ((Invoke-Native 'scp.exe' (@('-q') + $ssh + @($local, "$User@${HostName}:$remoteDir/cpu-collect.ps1"))) -ne 0) { return $null }
   $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-  try { $out = & ssh.exe @ssh "$User@$HostName" 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\health\cpu-collect.ps1' 2>&1 | ForEach-Object { "$_" } } finally { $ErrorActionPreference = $prev }
+  $remoteCmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\scripts\health\cpu-collect.ps1'
+  if ($BoxLogDir) { $remoteCmd += " -LogDir $BoxLogDir" }
+  try { $out = & ssh.exe @ssh "$User@$HostName" $remoteCmd 2>&1 | ForEach-Object { "$_" } } finally { $ErrorActionPreference = $prev }
   $json = @($out | Where-Object { $_ -match '\{.*"perfPct"' }) | Select-Object -Last 1
   if (-not $json) { return $null }
   ($json -replace '^\S+ ', '') | ConvertFrom-Json
@@ -78,8 +85,13 @@ function Invoke-Main {
   if (-not $r) { Save-Log 'box unreachable or no reading'; Write-Log 'WARN: box unreachable or no reading (not an alert)'; return }
   $temp = if ($null -ne $r.tempC) { "$($r.tempC) C" } else { 'temp n/a' }
   $pump = if ($null -ne $r.pumpRpm) { "pump $($r.pumpRpm) rpm" } else { 'pump n/a' }
-  $summary = "host $($r.host): CPU temp $temp, $pump, load $($r.utilPct)%, performance $($r.perfPct)%, event37 x$($r.event37)"
-  $logRef = if ($r.logFile) { "Per-minute CPU log on $($r.host): $($r.logFile)" } else { "Per-minute CPU log on $($r.host): none (C:\local-llm\logs\cpu missing; is task local-llm-cpu-log running?)" }
+  $hostLabel = "gpubox ($($r.host), $HostName)"
+  $summary = "${hostLabel}: CPU temp $temp, $pump, load $($r.utilPct)%, performance $($r.perfPct)%, event37 x$($r.event37)"
+  $logRef = if ($r.logFile) { "Per-minute CPU log on gpubox: $($r.logFile)" } else { "Per-minute CPU log on gpubox: none (C:\local-llm\logs\cpu missing; is task local-llm-cpu-log running?)" }
+  if ($r.pumpZeroRows -ge 3) {
+    Save-Log "PUMP $summary; pump 0 rpm x$($r.pumpZeroRows)"
+    throw "ALERT: $hostLabel AIO pump 0 rpm for $($r.pumpZeroRows) consecutive minutes (CPU temp $temp, load $($r.utilPct)%, performance $($r.perfPct)%). $logRef"
+  }
   $reasons = @(Test-Bad $r)
   $stateFile = Join-Path $StateDir 'cpu-watch-state.json'
   if (-not $reasons.Count) {

@@ -149,7 +149,7 @@ function Invoke-Main {
   if (-not $Loop) { if ($state.Computer) { $state.Computer.Close() }; return }
   while ($true) {
     $wait = $IntervalSec - ((Get-Date).Second % $IntervalSec)
-    Start-Sleep -Seconds $(if ($wait -lt 5) { $wait + $IntervalSec } else { $wait })
+    Start-Sleep -Seconds $(if ($wait -lt 30) { $wait + $IntervalSec } else { $wait })
     try { $null = Write-Row $state '' } catch { Write-Log "WARN: row failed: $($_.Exception.Message)" }
   }
 }

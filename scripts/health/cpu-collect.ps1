@@ -19,22 +19,34 @@ param(
   [int]$Samples = 3,
   [int]$EventMinutes = 3,
   [int]$MaxRowAgeMin = 3,
+  [int]$PumpRowAgeMin = 6,
   [switch]$DryRun,
-  [string]$Root = 'C:\local-llm'
+  [string]$Root = 'C:\local-llm',
+  [string]$LogDir = (Join-Path $Root 'logs\cpu')
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $ScriptName = 'cpu-collect'
 $script:CpuLog = $null
 
-function Get-LastLogRow {
-  $file = Get-ChildItem -LiteralPath (Join-Path $Root 'logs\cpu') -Filter "cpu-*.csv" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
-  if (-not $file) { return $null }
+# Newest rows last; only rows from the newest cpu-*.csv in -LogDir.
+function Get-LogRows([int]$Count) {
+  $file = Get-ChildItem -LiteralPath $LogDir -Filter 'cpu-*.csv' -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+  if (-not $file) { return @() }
   $script:CpuLog = $file.FullName
-  $lines = @(Get-Content -LiteralPath $file.FullName -TotalCount 1) + @(Get-Content -LiteralPath $file.FullName -Tail 1)
-  $row = $lines | ConvertFrom-Csv | Select-Object -Last 1
-  if (-not $row -or ((Get-Date) - [datetime]$row.timeCT).TotalMinutes -gt $MaxRowAgeMin) { return $null }
-  $row
+  $lines = @(Get-Content -LiteralPath $file.FullName -TotalCount 1) + @(Get-Content -LiteralPath $file.FullName -Tail $Count)
+  @($lines | Select-Object -Unique | ConvertFrom-Csv)
+}
+
+# Consecutive newest rows with pumpRpm exactly 0 (blank = unreadable, not zero), within -PumpRowAgeMin.
+function Get-PumpZeroRows($Rows) {
+  $n = 0
+  for ($i = $Rows.Count - 1; $i -ge 0; $i--) {
+    $r = $Rows[$i]
+    if (((Get-Date) - [datetime]$r.timeCT).TotalMinutes -gt $PumpRowAgeMin -or "$($r.pumpRpm)" -ne '0') { break }
+    $n++
+  }
+  $n
 }
 
 function Invoke-Main {
@@ -43,12 +55,13 @@ function Invoke-Main {
   $util = $s | ForEach-Object { ($_.CounterSamples | Where-Object Path -like '*utility').CookedValue } | Measure-Object -Average
   $perf = $s | ForEach-Object { ($_.CounterSamples | Where-Object Path -like '*performance').CookedValue } | Measure-Object -Average
   $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Processor-Power'; Id = 37; StartTime = (Get-Date).AddMinutes(-$EventMinutes) } -ErrorAction SilentlyContinue)
-  $row = Get-LastLogRow
+  $rows = Get-LogRows 5
+  $row = if ($rows.Count -and ((Get-Date) - [datetime]$rows[-1].timeCT).TotalMinutes -le $MaxRowAgeMin) { $rows[-1] } else { $null }
   $temp = if ($row -and "$($row.cpuPkgC)" -ne "") { [double]$row.cpuPkgC } else { $null }
   $pump = if ($row -and "$($row.pumpRpm)" -ne "") { [int]$row.pumpRpm } else { $null }
   $firstEv = if ($ev.Count) { ($ev | Sort-Object TimeCreated | Select-Object -First 1).TimeCreated.ToString('o') } else { $null }
   $obj = [ordered]@{ host = $env:COMPUTERNAME; utilPct = [math]::Round($util.Average, 1); perfPct = [math]::Round($perf.Average, 1)
-    event37 = $ev.Count; event37First = $firstEv; tempC = $temp; pumpRpm = $pump
+    event37 = $ev.Count; event37First = $firstEv; tempC = $temp; pumpRpm = $pump; pumpZeroRows = (Get-PumpZeroRows $rows)
     logFile = $script:CpuLog; logAt = $(if ($row) { $row.timeCT } else { $null }); at = (Get-Date).ToString('o') }
   Write-Log ($obj | ConvertTo-Json -Compress)
 }
