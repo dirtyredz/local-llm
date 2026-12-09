@@ -12,12 +12,15 @@
 
 .PARAMETER WaitMinutes
   How long to wait for an active session to end before skipping (default 10).
+.PARAMETER HealthUrl
+  Voice-service health URL whose `sessions` count is read (default http://127.0.0.1:4390/health; tests point it at a fake).
 .PARAMETER DryRun
   Check sessions and print what would happen; do not restart.
 #>
 [CmdletBinding()]
 param(
   [int]$WaitMinutes = 10,
+  [string]$HealthUrl = 'http://127.0.0.1:4390/health',
   [switch]$DryRun,
   [string]$Root = 'C:\local-llm'
 )
@@ -26,7 +29,7 @@ $ErrorActionPreference = 'Stop'
 $ScriptName = 'daily-restart'
 
 function Get-SessionCount {
-  try { [int](Invoke-RestMethod -UseBasicParsing -TimeoutSec 5 'http://127.0.0.1:4390/health').sessions }
+  try { [int](Invoke-RestMethod -UseBasicParsing -TimeoutSec 5 $HealthUrl).sessions }
   catch { Write-Log "voice /health not answering ($($_.Exception.Message)); treating as 0 sessions"; 0 }
 }
 
