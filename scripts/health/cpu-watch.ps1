@@ -6,7 +6,7 @@
   Runs on devpc, from any directory, every 5 min as a Command Deck machine schedule. Copies
   cpu-collect.ps1 to the box, runs it over SSH (box key) and judges the JSON it prints:
     throttle   '% Processor Performance' < -PerfBelowPct while load ('% Processor Utility') < -IdleBelowPct
-    events     any Kernel-Processor-Power event 37 ("limited by system firmware") in the last 3 min at idle
+    (event 37 is reported but never triggers: it fires ~71 s after every boot and once a day on this box)
     hot        package temperature > -ThresholdC at idle (when the box reports one; tempC is null otherwise)
   A bad reading alone is not an alert (model load after boot throttles briefly): it must persist on
   consecutive checks for -SustainMin minutes (state file under %LOCALAPPDATA%\local-llm). Then the
@@ -59,7 +59,6 @@ function Test-Bad($r) {
   $idle = $r.utilPct -lt $IdleBelowPct
   $reasons = @()
   if ($idle -and $r.perfPct -lt $PerfBelowPct) { $reasons += "performance $($r.perfPct)% (< $PerfBelowPct%) at idle: firmware throttling" }
-  if ($idle -and $r.event37 -ge 1) { $reasons += "$($r.event37) firmware-throttle events (event 37) in the last 3 min at idle" }
   if ($idle -and $null -ne $r.tempC -and $r.tempC -gt $ThresholdC) { $reasons += "CPU $($r.tempC) C (> $ThresholdC C) at idle" }
   $reasons
 }
