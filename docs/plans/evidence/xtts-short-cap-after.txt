@@ -1,0 +1,24 @@
+OK
+tts healthy: True
+{"status":"ok","sessions":0,"livekit":true,"stt":true,"tts":true,"model":true}
+ 0 1.30s ok  'Skippy here.'
+ 1 1.01s ok  'Skippy here.'
+ 2 1.15s ok  'Skippy here'
+ 3 0.89s ok  'Skippy here.'
+ 4 1.30s ok  'Skippy here.'
+ 5 1.01s ok  'Skippy here.'
+ 6 1.11s ok  'Skippy here'
+ 7 1.30s ok  'Skippy here'
+ 8 0.97s ok  'Skippy here.'
+ 9 1.30s ok  'Skippy here.'
+10 1.30s ok  'Skippy here.'
+11 1.11s ok  'Skippy here.'
+12 1.30s ok  'Skippy here.'
+13 1.30s ok  'Skippy here.'
+14 1.29s ok  'Skippy here.'
+15 1.30s ok  'Skippy here.'
+16 0.89s ok  'Skippy here.'
+17 1.15s ok  'Skippy here.'
+18 1.30s ok  'Skippy here.'
+19 1.11s ok  'Skippy here.'
+bad 0/20

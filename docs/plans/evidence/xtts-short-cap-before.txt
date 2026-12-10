@@ -1,0 +1,22 @@
+voice sessions: 0
+ 0 1.21s ok  'Skippy here'
+ 1 1.76s ok  'Skippy here'
+ 2 1.76s ok  'Skippy here'
+ 3 0.93s ok  'Skippy here.'
+ 4 0.89s ok  'Skippy here.'
+ 5 2.40s BAD "Skippy here, I'm ten scared"
+ 6 2.40s BAD 'Skippy here, I also need me'
+ 7 1.07s ok  'Skippy here.'
+ 8 1.34s BAD 'Skippy here, huh?'
+ 9 0.97s ok  'Skippy here.'
+10 1.11s ok  'Skippy here.'
+11 1.15s ok  'Skippy here.'
+12 1.11s ok  'Skippy here.'
+13 1.15s ok  'Skippy here.'
+14 1.02s ok  'Skippy here.'
+15 0.93s ok  'Skippy here.'
+16 1.01s ok  'Skippy here.'
+17 1.98s BAD "I'm beyond Skippy ears."
+18 1.21s ok  'Skippy here.'
+19 1.53s ok  'Skippy here.'
+bad 4/20
