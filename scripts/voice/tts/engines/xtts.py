@@ -18,6 +18,7 @@ END_SILENCE_S = 0.4  # this much silence, once the text should be spoken, ends t
 END_MIN_S_PER_CHAR, END_MIN_FLOOR_S = 0.055, 0.4  # earliest plausible end: 0.055 s/char + 0.4 s
 ONE_WORD_CAP_S, ONE_WORD_GAP_S = 0.8, 0.1  # a one-word text: hard length cap, and the gap after the word that ends it
 SHORT_WORDS = 3  # texts of up to this many words get the tighter cap below (2-3 word greetings babbled to the full cap)
+SHORT_SILENCE_S, SHORT_MIN_S_PER_CHAR, SHORT_MIN_FLOOR_S = 0.25, 0.04, 0.3  # 2-3 word texts: end on this much silence once 0.04 s/char + 0.3 s have played
 
 
 def short_text_cap(text):
@@ -71,13 +72,17 @@ class Engine:
         cap = CAP_FLOOR_S + self.max_sec_per_char * len(text) if self.max_sec_per_char > 0 else None
         min_end_s = END_MIN_S_PER_CHAR * len(text) + END_MIN_FLOOR_S  # the sentence cannot be over before this
         extra = {k: float(v) if k != "top_k" else int(v) for k, v in (gen or {}).items() if k in GEN_KEYS}
+        short_end = False
         single = len(text.split()) == 1  # a one-word answer has no inner pause: the first gap after it is its end
         if single:
             one_cap = max(ONE_WORD_CAP_S, 0.5 + 0.06 * len(text))  # longer words get room
             cap = min(cap, one_cap) if cap is not None else one_cap
         elif cap is not None and len(text.split()) <= SHORT_WORDS:
             cap = min(cap, short_text_cap(text))  # very short lines babble on if given the per-char room
-        frame, sil_need = int(rate * 0.02), int(END_SILENCE_S * rate)
+            short_end = True
+        frame, sil_need = int(rate * 0.02), int((SHORT_SILENCE_S if short_end else END_SILENCE_S) * rate)
+        if short_end:
+            min_end_s = SHORT_MIN_S_PER_CHAR * len(text) + SHORT_MIN_FLOOR_S  # earlier end: babble starts about 0.3 s after the words
         gap_need = int(ONE_WORD_GAP_S * rate)
         started = False  # speech seen yet (leading silence does not count as a gap)
         carry = np.zeros(0, dtype=np.float32)  # tail samples of the last chunk that did not fill a frame
