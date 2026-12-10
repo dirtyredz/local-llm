@@ -8,14 +8,15 @@
   Sensors come from LibreHardwareMonitorLib in bin\lhm (CPU package / core max temperature, package
   power, average core clock, Vcore, and the Nuvoton NCT6796D-R fan inputs of the N7 Z790), the rest
   from Windows: '% Processor Performance' and '% Processor Utility' (averaged over the row's
-  interval), nvidia-smi (GPU), the top 3 processes by CPU over the interval, NEW Kernel-Processor-Power
+  interval), nvidia-smi (GPU util/power/memory), gpuTop3 (top 3 processes by GPU engine use, `name:pid:pct;...`, blank under 1%), the top 3 processes by CPU over the interval, NEW Kernel-Processor-Power
   event 37 and WHEA-Logger events since the previous row, and whether NZXT CAM / cam_helper run.
   Fan mapping (inferred, confirm physically): Fan #2 = CPU_FAN header (cpuFanRpm), Fan #3 = AIO
   pump header (pumpRpm, ~2700 rpm); every fan input is also in fansRpm (#1/#2/.../#7).
   A sensor that cannot be read leaves its column blank and says why in `note`.
   File: logs\cpu\cpu-YYYYMMDD.csv, time column is box local time (Central). The first row of every
   start is the boot marker (`note` = start, with the boot time). Files older than -RetentionDays
-  are deleted every row. Without -Loop it writes one row (note=manual) and exits.
+  are deleted every row. A file whose header differs from the current columns is first renamed to
+  cpu-YYYYMMDD-oldcols.csv so rows never misalign. Without -Loop it writes one row (note=manual) and exits.
   Ends with OK / FAILED (only reached without -Loop or on a fatal error).
 
 .PARAMETER Loop
@@ -79,6 +80,18 @@ function Get-TopProcesses($Prev, [double]$Seconds) {
   @{ Snapshot = $now; Text = ($top -join '; ') }
 }
 
+function Get-GpuTop3 {
+  $pct = @{}
+  foreach ($e in @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop)) {
+    if ($e.Name -match '^pid_(\d+)_') { $id = [int]$Matches[1]; $pct[$id] = [double]$pct[$id] + $e.UtilizationPercentage }
+  }
+  $top = @($pct.GetEnumerator() | Where-Object { $_.Value -ge 1 } | Sort-Object Value -Descending | Select-Object -First 3 | ForEach-Object {
+    $n = (Get-Process -Id $_.Key -ErrorAction SilentlyContinue).ProcessName
+    '{0}:{1}:{2:N0}' -f $(if ($n) { $n } else { '?' }), $_.Key, [math]::Min($_.Value, 100) })
+  $t = $top -join ';'
+  if ($t.Length -gt 120) { $t.Substring(0, 120) } else { $t }
+}
+
 function Get-NewEventCount([string]$Provider, [int[]]$Ids, [datetime]$Since) {
   $f = @{ LogName = 'System'; ProviderName = $Provider; StartTime = $Since }
   if ($Ids) { $f.Id = $Ids }
@@ -96,8 +109,10 @@ function Write-Row($State, [string]$Note) {
   if ($State.Computer) { try { $v = Get-SensorValues $State.Computer } catch { $notes += "sensors: $($_.Exception.Message)" } } else { $notes += "sensors: $($State.SensorError)" }
   $clocks = @($v.Keys | Where-Object { $_ -like 'Cpu|Clock|*Core #*' } | ForEach-Object { $v[$_] })
   $fans = @(1..7 | ForEach-Object { $k = "SuperIO|Fan|Fan #$_"; if ($v.ContainsKey($k)) { [math]::Round($v[$k]) } else { '' } })
-  $gpu = @('', '', '')
-  try { $g = (& nvidia-smi.exe --query-gpu=temperature.gpu,utilization.gpu,power.draw --format=csv,noheader,nounits | Select-Object -First 1) -split ',\s*'; if ($g.Count -eq 3) { $gpu = $g } } catch { $notes += 'gpu: nvidia-smi failed' }
+  $gpu = @('', '', '', '')
+  try { $g = (& nvidia-smi.exe --query-gpu=temperature.gpu,utilization.gpu,power.draw,memory.used --format=csv,noheader,nounits | Select-Object -First 1) -split ',\s*'; if ($g.Count -eq 4) { $gpu = $g } } catch { $notes += 'gpu: nvidia-smi failed' }
+  $gpuTop = ''
+  try { $gpuTop = Get-GpuTop3 } catch { $notes += 'gpuTop3 failed' }
   $top = Get-TopProcesses $State.Procs (($now - $State.ProcsAt).TotalSeconds)
   $row = [ordered]@{
     timeCT = $now.ToString('yyyy-MM-dd HH:mm:ss')
@@ -111,8 +126,9 @@ function Write-Row($State, [string]$Note) {
     cpuFanRpm = $fans[1]
     pumpRpm = $fans[2]
     fansRpm = $fans -join '/'
-    gpuC = $gpu[0]; gpuUtilPct = $gpu[1]; gpuW = $gpu[2]
+    gpuC = $gpu[0]; gpuUtilPct = $gpu[1]; gpuW = $gpu[2]; gpuMemMiB = $gpu[3]
     top3 = $top.Text
+    gpuTop3 = $gpuTop
     ev37 = Get-NewEventCount 'Microsoft-Windows-Kernel-Processor-Power' @(37) $State.LastRow
     whea = Get-NewEventCount 'Microsoft-Windows-WHEA-Logger' $null $State.LastRow
     camProcs = @(Get-Process -Name 'NZXT CAM' -ErrorAction SilentlyContinue).Count
@@ -123,7 +139,14 @@ function Write-Row($State, [string]$Note) {
   $State.Procs = $top.Snapshot; $State.ProcsAt = $now; $State.LastRow = $now
   $file = Join-Path $State.Dir ('cpu-{0}.csv' -f $now.ToString('yyyyMMdd'))
   $lines = @([pscustomobject]$row | ConvertTo-Csv -NoTypeInformation)
-  if (Test-Path -LiteralPath $file) { $lines = $lines | Select-Object -Skip 1 }
+  if (Test-Path -LiteralPath $file) {
+    if ((Get-Content -LiteralPath $file -TotalCount 1) -ceq $lines[0]) { $lines = $lines | Select-Object -Skip 1 }
+    else {
+      $old = $file -replace '\.csv$', '-oldcols.csv'
+      for ($i = 2; Test-Path -LiteralPath $old; $i++) { $old = $file -replace '\.csv$', "-oldcols$i.csv" }
+      Move-Item -LiteralPath $file -Destination $old
+    }
+  }
   [IO.File]::AppendAllText($file, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false)))
   $cut = $now.AddDays(-$RetentionDays)
   Get-ChildItem -LiteralPath $State.Dir -Filter 'cpu-*.csv' | Where-Object LastWriteTime -lt $cut | Remove-Item -Force
