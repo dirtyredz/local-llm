@@ -26,7 +26,7 @@
 - **Restarts:** 3 per hour (10 s delay), then stop: a broken install should not loop forever.
 - **Same flags as the manual launch:** the services call the existing `start.ps1` files; the LLM stays bound to `127.0.0.1,192.0.2.10` (so the tailnet rule reaches 8081/8082, not 8080).
 - _Superseded 2026-12-06 (S2):_ the LLM now binds `0.0.0.0` so the tailnet reaches 8080 too; see the S2 entry.
-- **TTS keep-warm in `server.py`** (not a sidecar): it already owns the GPU lock, so the warm-up is skipped while a request synthesises; a request arriving mid-warm-up waits for one first chunk (~0.2 s, ~1% of the time).
+- **TTS keep-warm in `server.py`** (not a sidecar): it already owns the GPU lock, so the warm-up is skipped while a request synthesises; a request arriving mid-warm-up makes the warm-up stop after its current chunk (`waiting` counter), so it waits for at most one chunk; synths over 2 s are logged (12-10: a slow GPU night made warm-ups take ~4 s and delayed a greeting up to 8.6 s).
 
 ## 2026-12-06 — S1d: one LLM for coding and voice
 
