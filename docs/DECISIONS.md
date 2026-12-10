@@ -33,7 +33,7 @@
 - **Profile:** ctx 32768 (was 8192), `--n-cpu-moe 31` (was 30), 1 slot, thinking off, MTP on, `--moe-cache-mib` off; same in `start.ps1` defaults and the `local-llm-llm` service args. LLM 8.9 GB VRAM (inside the ~9 GB budget), card 13.7 GB with STT + TTS warm (under the 15 GB cap). Sweep table: README "Coding endpoint".
 - **Why 31 at 32k, not 30 at 32k:** 30 is ~3% faster but 9.36 GB, over the LLM budget; coding needs the context more than the 2 tok/s. Context is cheap on this hybrid model (16k -> 32k: +564 MiB).
 - **`--moe-cache-mib` off:** measured 20% slower decode at 512 MiB.
-- **1 slot, queue:** `--parallel 2` fits (+100 MiB) but halves each request's speed; a second coding request waits. Voice bars still hold during a coding generation (TTS first audio median 401 ms, STT final 0.31 s).
+- **Slots (2026-12-10): 4, unified KV (was 1).** Owner GO from docs/plans/gpubox-parallel-slots.md: voice TTFT while 1-3 background requests run 7.5-23.5 s -> 0.33-0.51 s p50 (live re-check: solo 0.20 s, +1 bg 0.33 s, +3 bg 0.51 s); cost: card 14.06 GB (+~0.36), voice decode 12-23 tok/s while others run, bg 43/21. Set in `scripts/service/run.ps1` (service args), so the 6 AM restart keeps it; revert = `Parallel = 1`.
 - **Thinking off by default for coding clients:** off answered a coding question in 5.6 s; on exhausted 4000 tokens without an answer. Clients can opt in per request.
 - **Tool calling:** OpenAI `tools`/`tool_calls` work with the build's default Jinja template; no flag added.
 - **Clients:** OpenAI-compatible ones (Continue, Aider, opencode, OpenAI SDKs). Claude Code not supported even though llama-server answers `/v1/messages` (untested; its prompt would eat much of the 32k).

@@ -41,7 +41,7 @@ $Services = @{
   tts = @{ Script = 'scripts\voice\tts\start.ps1'; After = 8081; Logs = @('tts\logs\tts-start-*.log')
     Args = @{ Engine = 'xtts'; Port = 8082; ListenAddress = '0.0.0.0'; KeepWarmS = 5; KeepWarmFull = $true } }
   llm = @{ Script = 'scripts\serving\start.ps1'; After = 8082; Logs = @('logs\llama-server-*.log', 'logs\serving-start-*.log')
-    Args = @{ Quant = 'UD-IQ4_NL'; NCpuMoe = 31; Context = 32768; Port = 8080; ListenAddress = '0.0.0.0'; ModelAlias = 'qwen4-35b-a3b' } }
+    Args = @{ Quant = 'UD-IQ4_NL'; NCpuMoe = 31; Context = 32768; Parallel = 4; Port = 8080; ListenAddress = '0.0.0.0'; ModelAlias = 'qwen4-35b-a3b' } }
 }
 
 function Remove-OldLogs([string[]]$Patterns) {
