@@ -58,6 +58,13 @@ class Service:
         self.ready = False
         self.gpu = threading.Lock()  # one synthesis at a time on the single resident model
         self.last_use = time.monotonic()
+        self.waiting = 0  # real requests queued for (or about to take) the GPU lock; keep-warm yields to them
+        self._waiting_lock = threading.Lock()
+        self.slow_warm_s = 2.0
+
+    def _wait_delta(self, n):
+        with self._waiting_lock:
+            self.waiting += n
 
     def load(self):
         t0 = time.perf_counter()
@@ -79,13 +86,20 @@ class Service:
             time.sleep(min(1.0, every / 2))
             if time.monotonic() - self.last_use < every or not self.gpu.acquire(blocking=False):
                 continue
+            t0 = time.monotonic()
             try:
                 for _ in self.engine.stream(text, voice):
                     if not full:
                         break
+                    if self.waiting:
+                        log.info("keep-warm yielded to a waiting request")
+                        break
             except Exception as exc:
                 log.warning("keep-warm synthesis failed: %s", exc)
             finally:
+                took = time.monotonic() - t0
+                if took > self.slow_warm_s:
+                    log.warning("keep-warm synthesis took %.1f s", took)
                 self.last_use = time.monotonic()
                 self.gpu.release()
 
@@ -93,8 +107,12 @@ class Service:
         """Worker thread: run the engine's streaming generator, hand PCM bytes to the event loop."""
         sent = 0
         t0 = self.last_use = time.monotonic()
+        self._wait_delta(1)
+        counted = True
         try:
             with self.gpu:
+                self._wait_delta(-1)
+                counted = False
                 waited = time.monotonic() - t0
                 for chunk in self.engine.stream(text, voice, gen):
                     if cancel.is_set():
@@ -109,6 +127,8 @@ class Service:
         except Exception as exc:  # reported to the client as a truncated stream, logged here
             log.exception("synthesis failed: %s", exc)
         finally:
+            if counted:
+                self._wait_delta(-1)
             self.last_use = time.monotonic()
             loop.call_soon_threadsafe(queue.put_nowait, None)
 
