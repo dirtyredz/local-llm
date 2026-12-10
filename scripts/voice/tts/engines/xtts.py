@@ -17,6 +17,12 @@ SILENCE_RMS = 0.012  # frame level (20 ms) counted as silence
 END_SILENCE_S = 0.4  # this much silence, once the text should be spoken, ends the stream (stop token missed)
 END_MIN_S_PER_CHAR, END_MIN_FLOOR_S = 0.055, 0.4  # earliest plausible end: 0.055 s/char + 0.4 s
 ONE_WORD_CAP_S, ONE_WORD_GAP_S = 0.8, 0.1  # a one-word text: hard length cap, and the gap after the word that ends it
+SHORT_WORDS = 3  # texts of up to this many words get the tighter cap below (2-3 word greetings babbled to the full cap)
+
+
+def short_text_cap(text):
+    """Length cap (s) for a 2-3 word text: "Skippy here." (12 chars) -> 1.3 s, was 2.4 s."""
+    return 0.7 + 0.05 * len(text)
 
 
 def resolve_checkpoint(path):
@@ -69,6 +75,8 @@ class Engine:
         if single:
             one_cap = max(ONE_WORD_CAP_S, 0.5 + 0.06 * len(text))  # longer words get room
             cap = min(cap, one_cap) if cap is not None else one_cap
+        elif cap is not None and len(text.split()) <= SHORT_WORDS:
+            cap = min(cap, short_text_cap(text))  # very short lines babble on if given the per-char room
         frame, sil_need = int(rate * 0.02), int(END_SILENCE_S * rate)
         gap_need = int(ONE_WORD_GAP_S * rate)
         started = False  # speech seen yet (leading silence does not count as a gap)
