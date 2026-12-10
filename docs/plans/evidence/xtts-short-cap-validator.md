@@ -51,3 +51,41 @@ Commands (on gpubox; scripts copied by scp, run with `powershell -NoProfile -Exe
 Environment: gpubox 192.0.2.10, live xtts skippy-ft voice, STT large-v3-turbo, voice sessions 0.
 Drift: the plan's recorded baseline was 4/20; my fresh old-cap result was 5/20 (within sampling noise at n=20; no spread recorded).
 Not measured: the new/old order was sequential (new then old), not interleaved, because the second XTTS cannot share the GPU; repeat batches and statistical power (one 20-sample batch per setting); installed voice-agent end-to-end latency/quality; whether sampling seeds are matched (they are not); "Okay." is single-word-path identical code on both sides, so its movement (2/10 -> 0/10) is noise and indicates the noise floor of this metric is about +/-2 renders per 10.
+
+## Round 2 (3927029)
+
+Validator on Opus (claude-opus-5-5) · mode compare (candidate only; baseline reused)
+
+**VERDICT: FAIL** — "Skippy here." rendered 2/30 bad on the candidate (target 0/30); no regression on any other line and no clipped words, but the two residual failures are babble that runs on with no silence gap, which the new end-of-speech rule cannot see.
+
+Plan: docs/plans/xtts-short-cap.md (## Validation, ## Round 2); Before SHA: 89a728ab1cb60b5525e315a07c7686e346cb49c5 (numbers reused from the section above, not re-measured); After SHA: 3927029ec553ba251e9b5c9c30c1931d066b6d7d (live `local-llm-tts`: box `engines/xtts.py` SHA-1 A8E8743F... = repo HEAD file; service processes started 21:08:21 CT, file written 21:08:19 CT).
+
+Ignored input: docs/plans/evidence/xtts-short-cap-round2-developer.txt and the developer numbers quoted in the plan's Round 2 section (not used).
+
+### Results (bad = transcript words not exactly the line, or dur > 0.6 + 0.12*len(text))
+
+| Line | Before 89a728a (old cap) | Cap-only 51c73df | **After 3927029** | cap-hit (after) | dur min / median / max (after) |
+|---|---|---|---|---|---|
+| "Skippy here." | 5/20 (25%) | 2/20 (10%) | **2/30 (6.7%)** | 10/30 at 1.30 s | 0.875 / 1.12 / 1.30 |
+| "On it." | 4/10 | 1/10 | **0/15** | 0/15 | 0.38 / 0.54 / 0.93 |
+| "Got it." | 1/10 | 1/10 | **0/15** | 2/15 | 0.54 / 0.83 / 1.05 |
+| "Hello there, boss." | not measured | not measured | **0/10** | 0/10 (cap 1.60) | 1.01 / 1.15 / 1.39 |
+| "Good morning, Skippy." | not measured | not measured | **0/10** | 1/10 (cap 1.75) | 1.06 / 1.43 / 1.75 |
+| "Okay." (one-word path, control) | 2/10 | 0/10 | **0/10** | 4/10 at 0.80 s | 0.50 / 0.68 / 0.80 |
+
+The two bad "Skippy here." renders, both at the 1.30 s cap with energy at the cut: round2 #1 "Skippy here, so what?" (last-100 ms RMS 0.081, speech to 1.28 s) and round3 #5 "Skippy here, huh?" (RMS 0.056, speech to 1.30 s). Neither had a >= 0.25 s silence after the words, so the silence rule never fired and only the cap stopped them. Of the 10 cap-hit renders, the other 8 transcribed correctly (5 with a silent or near-silent tail, speech ending 1.12-1.22 s; 3 with energy at the cut but a correct transcript, i.e. babble onset or a slow ending trimmed).
+
+Rate: 2/30 is within noise of the cap-only build's 2/20 (n is small; the round-1 control line moved 2/10 -> 0/10 with identical code). The end-of-speech rule clearly helps the 2-word lines with a gap ("On it." 4/10 -> 0/15, cap-hits 3/10 -> 0/15 vs cap-only) but does not remove the no-gap runaway on "Skippy here.".
+
+### Clipping check (all lines)
+- Transcripts: all 20 three-word renders contain every word in order ("Hello there boss" once without the comma, counted ok); no render of any line lost a word. No three-word render ended before 1.0 s (shortest 1.013 s).
+- RMS envelope (20 ms frames, 24 kHz, speech = RMS >= 0.012) on every render ending before 1.0 s (47 renders: 9 "Skippy here.", 15 "On it.", 13 "Got it.", 10 "Okay."). Guard-ended renders end on a decaying envelope: last frame / peak 0.02-0.21, last frame 0.013-0.042, the final 3-6 frames falling monotonically (e.g. "Skippy here." 0.078 0.062 0.043 0.038 0.027 0.014). That matches the natural word endings measured in the round-1 old-cap good renders (last/peak 0.07-0.18 at the word end, e.g. 0.084 0.058 0.065 0.061 0.045 0.016). The rest end in true silence. The two-burst "On it."/"Got it." shape (word, ~60 ms gap, final "t" burst) is present and complete in every short render, same as old-cap natural renders. Verdict: **no evidence of mid-line or word-tail clipping.**
+
+Target: "Skippy here." 0 bad of 30 and no regression elsewhere.     Claim: the 2-3 word end-of-speech rule removes the residual short-line babble.
+Commands (gpubox, scripts copied by scp, run with `powershell -NoProfile -ExecutionPolicy Bypass -File C:\local-llm\tmp\run2.ps1`): `run2.ps1` checks the engine hash and service processes, writes `tmp\slc2.py` (the round-1 `slc.py` with output dir `tmp\val2`), then 5 interleaved rounds, each: voice `/health` sessions == 0 check, then `stt\venv\Scripts\python.exe -I tmp\slc2.py 8082 r2round<r> "<line>" <n> <cap>` for "Skippy here." x6 (cap 1.3), "On it." x3 (1.0), "Got it." x3 (1.05), "Hello there, boss." x2 (1.6), "Good morning, Skippy." x2 (1.75), "Okay." x2 (0.8). `slc2.py` also re-checks sessions == 0 before every render. Envelope analysis: `stt\venv\Scripts\python.exe -I tmp\env2.py`. Ran 21:11:17-21:12:35 CT, no aborts; sessions 0 throughout.
+Environment: gpubox 192.0.2.10, live `local-llm-tts` (xtts skippy-ft, `--max-sec-per-char 0.15`) on :8082, STT large-v3-turbo on :8081; no service stopped, restarted or modified; old-engine throwaway `tmp\oldtts\` untouched.
+Order: interleaved by line within each of 5 rounds (cheap, so done).
+Drift: none measurable (baseline reused, not re-run).
+Not measured: before-side numbers for the two 3-word lines (none exist on 89a728a, so "no regression" there means 0/20 bad and no clipping, not a comparison); repeat batches / statistical power (one 30-sample batch); end-to-end voice-agent behaviour.
+Raw rows: box `C:\local-llm\tmp\val2\results.jsonl` + WAVs (kept: run failed target), copy at `.tmp/val2/results.jsonl` and log `.tmp/val2/run2.log` (gitignored). Throwaway scripts left on box: `tmp\run2.ps1`, `tmp\slc2.py`, `tmp\env2.py`.
+Attribution of the 2 failures: product (model babble with no pause; the measuring script and STT are unchanged from round 1 and transcribe the extra words plainly).
