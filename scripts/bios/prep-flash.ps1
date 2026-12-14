@@ -65,7 +65,7 @@ function Invoke-Main {
     return
   }
   Clear-Disk -Number $disk.Number -RemoveData -RemoveOEM -Confirm:$false
-  Initialize-Disk -Number $disk.Number -PartitionStyle MBR
+  if ((Get-Disk -Number $disk.Number).PartitionStyle -eq 'RAW') { Initialize-Disk -Number $disk.Number -PartitionStyle MBR }
   $part = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
   # Format-Volume refuses FAT32 above 32 GB; cap the partition then.
   if ($part.Size -gt 32GB) { Resize-Partition -DiskNumber $disk.Number -PartitionNumber $part.PartitionNumber -Size 32GB }
