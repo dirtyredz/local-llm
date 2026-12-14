@@ -6,7 +6,8 @@
   Runs ON the box (admin), from any directory. Refuses unless exactly one USB disk >= 4 GB is
   present; prints its model/size/contents first; refuses (exit 2) if it holds more than -MaxDataMB
   of files (tell Skippy instead). Then: format FAT32 label BIOS, copy + hash-verify the ROM, suspend
-  BitLocker on every protected volume (-RebootCount reboots), stop the five local-llm-* services.
+  BitLocker on every protected volume (-RebootCount reboots), stop the five local-llm-* services
+  (unless -SkipServiceStop, which leaves them running; stop them yourself before shutdown).
   The Command Deck schedules (local-llm-gpubox-daily-restart / -cpu-watch) are paused by the
   agent via schedule_job, not here. -DryRun does everything read-only and prints the plan.
   Ends with OK / FAILED and exit code (0 ok, 2 failed).
@@ -19,6 +20,8 @@
   Refuse to format a stick holding more than this much data (default 5).
 .PARAMETER RebootCount
   BitLocker suspension length in reboots (default 2).
+.PARAMETER SkipServiceStop
+  Do not stop the local-llm-* services; leave them running. Stop them before shutting down.
 #>
 [CmdletBinding()]
 param(
@@ -26,6 +29,7 @@ param(
   [string]$Rom = 'C:\local-llm\bios\19.02\N7-Z79XT_19.02.ROM',
   [int]$MaxDataMB = 5,
   [int]$RebootCount = 2,
+  [switch]$SkipServiceStop,
   [string]$Root = 'C:\local-llm'
 )
 Set-StrictMode -Version 2.0
@@ -56,7 +60,8 @@ function Invoke-Main {
   if ($DryRun) {
     Write-Log "DRY RUN: would format disk $($disk.Number) FAT32 label BIOS, copy $(Split-Path $Rom -Leaf)"
     Write-Log "DRY RUN: would suspend BitLocker for $RebootCount reboot(s) on: $(if ($prot) { ($prot | ForEach-Object DriveLetter) -join ', ' } else { '(no protected volume)' })"
-    Write-Log "DRY RUN: would stop: $(($svc | ForEach-Object Name) -join ', ')"
+    if ($SkipServiceStop) { Write-Log 'DRY RUN: would skip stopping services (-SkipServiceStop)' }
+    else { Write-Log "DRY RUN: would stop: $(($svc | ForEach-Object Name) -join ', ')" }
     return
   }
   Clear-Disk -Number $disk.Number -RemoveData -RemoveOEM -Confirm:$false
@@ -73,8 +78,10 @@ function Invoke-Main {
   foreach ($v in $prot) {
     if ((Invoke-Native 'manage-bde.exe' @('-protectors', '-disable', $v.DriveLetter, '-RebootCount', "$RebootCount")) -ne 0) { throw "BitLocker suspend failed on $($v.DriveLetter)" }
   }
-  $svc | Where-Object Status -eq 'Running' | ForEach-Object { Write-Log "stopping $($_.Name)"; Stop-Service -Name $_.Name -Force }
-  Write-Log 'READY: shut down, enter BIOS (F2/Del), Tool > Instant Flash.'
+  if ($SkipServiceStop) { Write-Log 'SkipServiceStop: leaving services running' }
+  else { $svc | Where-Object Status -eq 'Running' | ForEach-Object { Write-Log "stopping $($_.Name)"; Stop-Service -Name $_.Name -Force } }
+  $stopHint = if ($SkipServiceStop) { 'stop the local-llm-* services first, then ' } else { '' }
+  Write-Log "READY: ${stopHint}shut down, enter BIOS (F2/Del), Tool > Instant Flash."
 }
 
 # ---- run block (inline by design: every scripts/<area>/<verb>.ps1 carries the same ~20 lines) ----
